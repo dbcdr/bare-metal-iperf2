@@ -5,6 +5,7 @@
 #include <string.h>
 #include "bmiperf.h"
 #include "iperf_wire.h"
+#include "internal.h"
 
 #define ROUND_UP(x, a) (((x) + ((a) - 1)) & ~(size_t)((a) - 1))
 
@@ -69,3 +70,24 @@ bmi_err bmi_init(bmi *b, const bmi_platform *p, const bmi_cfg *cfg, void *pool_m
 bmi_state bmi_get_state(const bmi *b) { return b->state; }
 
 void bmi_get_result(const bmi *b, bmi_result *out) { *out = b->result; }
+
+void bmi_interval_reset(bmi *b, uint64_t now) {
+    b->ival_start_us = now;
+    memset(&b->ival_base, 0, sizeof b->ival_base);
+}
+
+void bmi_interval_check(bmi *b, uint64_t now, const bmi_stats *cur) {
+    if (!b->cfg.interval_ms || !b->cfg.on_interval) return;
+    if (now - b->ival_start_us < (uint64_t)b->cfg.interval_ms * 1000) return;
+    bmi_stats d = {
+        .bytes = cur->bytes - b->ival_base.bytes,
+        .datagrams = cur->datagrams - b->ival_base.datagrams,
+        .lost = cur->lost - b->ival_base.lost,
+        .out_of_order = cur->out_of_order - b->ival_base.out_of_order,
+        .jitter_us = cur->jitter_us,
+        .duration_us = now - b->ival_start_us,
+    };
+    b->cfg.on_interval(b->plat.ctx, &d);
+    b->ival_base = *cur;
+    b->ival_start_us = now;
+}
