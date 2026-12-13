@@ -7,7 +7,6 @@
 #include "frame.h"
 #include "bytes.h"
 #include "report.h"
-#include "wifi80211.h"
 #include "iperf_wire.h"
 
 static size_t subframe_len(const bmi *b) {
@@ -137,16 +136,4 @@ void bmi_tx_handle_udp(bmi *b, const uint8_t *p, size_t len, uint16_t sport) {
     b->result.peer = s;
     b->result.peer_valid = true;
     finish(b);
-}
-
-/* ---- temporary RX dispatch (moves to rx.c in the RX task) ---- */
-static void on_msdu(void *u, const uint8_t *llc, size_t len) {
-    bmi *b = u;
-    size_t plen; uint16_t sport;
-    const uint8_t *p = bmi_ipv4_udp_payload(llc, len, &b->cfg, &plen, &sport);
-    if (p) bmi_tx_handle_udp(b, p, plen, sport);
-}
-
-void bmi_rx_input(bmi *b, const uint8_t *f, size_t len) {
-    bmi_80211_for_each_msdu(f, len, b->cfg.rx_skip_after_hdr, b->cfg.rx_trim_tail, on_msdu, b);
 }
