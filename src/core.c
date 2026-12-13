@@ -21,7 +21,7 @@ void bmi_cfg_defaults(bmi_cfg *c) {
 
 static bool cfg_valid(const bmi_cfg *c) {
     if (c->batch == 0 || c->batch > BMI_MAX_BATCH) return false;
-    if (c->pool_count < c->batch) return false;
+    if (c->pool_count < c->batch || c->pool_count > 4096) return false;
     if (c->payload_len < BMI_CLIENT_HDR_LEN || c->payload_len > BMI_PAYLOAD_MAX) return false;
     return true;
 }
@@ -37,6 +37,7 @@ size_t bmi_pool_bytes(const bmi_cfg *c) {
     size_t sz = n * slot_bytes(c);
     sz = ROUND_UP(sz, 8) + n * sizeof(bmi_txbuf);
     sz = ROUND_UP(sz, 8) + (size_t)c->pool_count * sizeof(uint16_t);
+    sz += n;                                    /* in_hw flags */
     return sz + 8; /* slack for aligning the caller's pointer */
 }
 
@@ -58,6 +59,9 @@ bmi_err bmi_init(bmi *b, const bmi_platform *p, const bmi_cfg *cfg, void *pool_m
     b->bufs = (bmi_txbuf *)a;
     a = ROUND_UP(a + n * sizeof(bmi_txbuf), 8);
     b->free_stack = (uint16_t *)a;
+    a += (size_t)cfg->pool_count * sizeof(uint16_t);
+    b->in_hw = (uint8_t *)a;
+    memset(b->in_hw, 0, n);
     b->slot_len = (uint16_t)sl;
     for (size_t i = 0; i < n; i++) {
         b->bufs[i].data = data + i * sl;
@@ -90,4 +94,23 @@ void bmi_interval_check(bmi *b, uint64_t now, const bmi_stats *cur) {
     b->cfg.on_interval(b->plat.ctx, &d);
     b->ival_base = *cur;
     b->ival_start_us = now;
+}
+
+int bmi_submit(bmi *b, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
+    /* Mark first: tx() may release synchronously (calls bmi_tx_done before returning). */
+    for (unsigned i = 0; i < n; i++) { b->in_hw[bufs[i]->index] = 1; b->in_hw_n++; }
+    int k = b->plat.tx(b->plat.ctx, bufs, n, amsdu);
+    if (k < 0) k = 0;
+    if ((unsigned)k > n) k = (int)n;
+    for (unsigned i = (unsigned)k; i < n; i++)
+        if (b->in_hw[bufs[i]->index]) { b->in_hw[bufs[i]->index] = 0; b->in_hw_n--; }
+    return k;
+}
+
+void bmi_tx_done(bmi *b, bmi_txbuf *t) {
+    if (!t || t->index > b->cfg.pool_count || &b->bufs[t->index] != t) return;  /* not ours */
+    if (!b->in_hw[t->index]) return;                                         /* double / bogus release */
+    b->in_hw[t->index] = 0;
+    b->in_hw_n--;
+    if (t->index < b->cfg.pool_count) b->free_stack[b->free_top++] = t->index;
 }

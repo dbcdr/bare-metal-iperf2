@@ -198,7 +198,47 @@ static void test_skip_trim_cfg(void) {
     CHECK_EQ(bmi_get_state(&b), BMI_RX_RUNNING);
 }
 
+static void test_late_dup_after_fin_ignored(void) {
+    setup(false);
+    send_range(1, 100); send_ids((int64_t[]){-101}, 1);
+    send_ids((int64_t[]){100, 99}, 2);                  /* late / duplicate data after FIN */
+    CHECK_EQ(bmi_get_state(&b), BMI_RX_DONE);
+    send_ids((int64_t[]){-102}, 1);
+    bmi_result r; bmi_get_result(&b, &r);
+    CHECK_EQ(r.local.datagrams, 100); CHECK_EQ(r.local.lost, 0);
+    uint16_t d; bmi_stats s; CHECK(bmi_report_decode(report_of(fp.nframes - 1, &d), 128, &s));
+    CHECK_EQ(s.datagrams, 100); CHECK_EQ(s.lost, 0);
+}
+
+static void test_same_port_restart_at_one(void) {
+    setup(false);
+    send_range(1, 10); send_ids((int64_t[]){-11}, 1);
+    send_range(1, 4); send_ids((int64_t[]){-5}, 1);
+    bmi_result r; bmi_get_result(&b, &r); CHECK_EQ(r.local.datagrams, 4);
+}
+
+static void test_stale_session_taken_over(void) {
+    setup(false);
+    send_range(1, 5);                                   /* client vanishes without FIN */
+    fp.now += 1500000;
+    client_sport = 40002; send_range(1, 3); send_ids((int64_t[]){-4}, 1);
+    CHECK_EQ(bmi_get_state(&b), BMI_RX_DONE);
+    bmi_result r; bmi_get_result(&b, &r); CHECK_EQ(r.local.datagrams, 3);
+}
+
+static void test_start_refused_while_report_in_hw(void) {
+    setup(false);
+    fp.auto_release = false;
+    send_range(1, 3); send_ids((int64_t[]){-4}, 1);
+    CHECK_EQ(bmi_tx_start(&b), BMI_ESTATE);
+    CHECK_EQ(bmi_rx_start(&b), BMI_ESTATE);
+    fake_plat_release_all(&fp);
+    CHECK_EQ(bmi_rx_start(&b), BMI_OK);
+}
+
 int main(void) {
+    RUN(test_late_dup_after_fin_ignored); RUN(test_same_port_restart_at_one);
+    RUN(test_stale_session_taken_over); RUN(test_start_refused_while_report_in_hw);
     RUN(test_session_starts_on_first_positive); RUN(test_loss_reported); RUN(test_report_amsdu_mode);
     RUN(test_amsdu_rx); RUN(test_repeat_fin_resends_same_report); RUN(test_report_skipped_while_ctrl_busy);
     RUN(test_other_sport_ignored_during_session); RUN(test_second_session_resets); RUN(test_noise_ignored);

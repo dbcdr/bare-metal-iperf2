@@ -10,6 +10,13 @@
 #define BMI_FIN_RETRY_MAX  200u     /* iperf2 RETRYCOUNT: 2 s worth of retries */
 
 static inline bmi_txbuf *bmi_ctrl_buf(bmi *b) { return &b->bufs[b->cfg.pool_count]; }
+static inline bool bmi_ctrl_busy(const bmi *b) { return b->in_hw[b->cfg.pool_count] != 0; }
+
+#define BMI_FIN_GIVEUP_US   (BMI_FIN_RETRY_US * (BMI_FIN_RETRY_MAX + 1))  /* wall-clock cap on FIN phase */
+#define BMI_RX_TAKEOVER_US  1000000u  /* silent session may be replaced by a new client */
+
+/* Calls plat.tx with ownership tracking; returns accepted count (clamped 0..n). */
+int  bmi_submit(bmi *b, bmi_txbuf *const bufs[], unsigned n, bool amsdu);
 
 /* Calls cfg.on_interval when interval_ms elapsed; cur = running totals. */
 void bmi_interval_check(bmi *b, uint64_t now, const bmi_stats *cur);

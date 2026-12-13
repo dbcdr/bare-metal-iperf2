@@ -23,10 +23,10 @@ static void build_slot(bmi *b, bmi_txbuf *t) {
 
 bmi_err bmi_tx_start(bmi *b) {
     if (b->state != BMI_IDLE && b->state != BMI_TX_DONE && b->state != BMI_RX_DONE) return BMI_ESTATE;
-    for (uint16_t i = 0; i <= b->cfg.pool_count; i++) build_slot(b, &b->bufs[i]);
+    if (b->in_hw_n) return BMI_ESTATE;      /* HW still owns buffers from the previous test */
+    for (size_t i = 0; i <= b->cfg.pool_count; i++) build_slot(b, &b->bufs[i]);
     b->free_top = 0;
     for (uint16_t i = 0; i < b->cfg.pool_count; i++) b->free_stack[b->free_top++] = i;
-    b->ctrl_busy = false;
     b->held_n = 0;
     b->next_id = 1;
     b->fin_sent = 0;
@@ -35,11 +35,6 @@ bmi_err bmi_tx_start(bmi *b) {
     bmi_interval_reset(b, b->start_us);
     b->state = BMI_TX_RUNNING;
     return BMI_OK;
-}
-
-void bmi_tx_done(bmi *b, bmi_txbuf *t) {
-    if (t->index == b->cfg.pool_count) { b->ctrl_busy = false; return; }
-    if (b->free_top < b->cfg.pool_count) b->free_stack[b->free_top++] = t->index;
 }
 
 static void finish(bmi *b) {
@@ -53,28 +48,27 @@ static void enter_fin(bmi *b) {
     if (b->held_n) {
         b->next_id = (int64_t)get_be32(b->held[0]->data + b->iperf_off) |
                      ((int64_t)get_be32(b->held[0]->data + b->iperf_off + 12) << 32);
-        for (unsigned i = 0; i < b->held_n; i++) bmi_tx_done(b, b->held[i]);
+        for (unsigned i = 0; i < b->held_n; i++) b->free_stack[b->free_top++] = b->held[i]->index;
         b->held_n = 0;
     }
     b->result.local.duration_us = b->last_batch_us - b->start_us;
+    b->fin_start_us = b->plat.now_us(b->plat.ctx);
     b->state = BMI_TX_FIN;
 }
 
 static void send_fin(bmi *b, uint64_t now) {
+    if (now - b->fin_start_us >= BMI_FIN_GIVEUP_US) { finish(b); return; }   /* tx busy / ctrl stuck */
     if (b->fin_sent && now - b->fin_last_us < BMI_FIN_RETRY_US) return;
     if (b->fin_sent >= BMI_FIN_RETRY_MAX) { finish(b); return; }
-    if (b->ctrl_busy) return;
+    if (bmi_ctrl_busy(b)) return;
     bmi_txbuf *t = bmi_ctrl_buf(b);
     bmi_frame_patch(t->data + b->iperf_off, -(b->next_id + (int64_t)b->fin_sent),
                     (uint32_t)(now / 1000000), (uint32_t)(now % 1000000));
     if (b->cfg.amsdu && !b->cfg.amsdu_pad_last) t->len = (uint16_t)subframe_len(b);
     bmi_txbuf *one[1] = {t};
-    b->ctrl_busy = true;            /* set first: tx() may release synchronously */
-    if (b->plat.tx(b->plat.ctx, one, 1, b->cfg.amsdu) == 1) {
+    if (bmi_submit(b, one, 1, b->cfg.amsdu) == 1) {
         b->fin_sent++;
         b->fin_last_us = now;
-    } else {
-        b->ctrl_busy = false;
     }
 }
 
@@ -111,9 +105,7 @@ void bmi_tx_poll(bmi *b) {
         }
 
         unsigned n = b->held_n;
-        int k = b->plat.tx(b->plat.ctx, b->held, n, amsdu);
-        if (k < 0) k = 0;
-        if ((unsigned)k > n) k = (int)n;
+        int k = bmi_submit(b, b->held, n, amsdu);
         if (k) {
             b->result.local.datagrams += (unsigned)k;
             b->result.local.bytes += (uint64_t)k * pl;

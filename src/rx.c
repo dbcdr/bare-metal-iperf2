@@ -13,16 +13,16 @@
 
 bmi_err bmi_rx_start(bmi *b) {
     if (b->state != BMI_IDLE && b->state != BMI_RX_DONE && b->state != BMI_TX_DONE) return BMI_ESTATE;
+    if (b->in_hw_n) return BMI_ESTATE;      /* HW still owns buffers from the previous test */
     bmi_rxstats_reset(&b->rx);
     memset(&b->result, 0, sizeof b->result);
     b->report_ready = false;
-    b->ctrl_busy = false;
     b->state = BMI_RX_WAITING;
     return BMI_OK;
 }
 
 static void send_report(bmi *b) {
-    if (!b->report_ready || b->ctrl_busy) return;   /* client retransmits its FIN */
+    if (!b->report_ready || bmi_ctrl_busy(b)) return;   /* client retransmits its FIN */
     bmi_txbuf *t = bmi_ctrl_buf(b);
     size_t off = bmi_frame_build_headers_port(t->data, &b->cfg, b->cfg.amsdu,
                                               BMI_SERVER_RPT_LEN, b->peer_sport);
@@ -31,8 +31,7 @@ static void send_report(bmi *b) {
     if (b->cfg.amsdu && b->cfg.amsdu_pad_last) len = bmi_frame_amsdu_padded_len(len);
     t->len = (uint16_t)len;
     bmi_txbuf *one[1] = {t};
-    b->ctrl_busy = true;
-    if (b->plat.tx(b->plat.ctx, one, 1, b->cfg.amsdu) != 1) b->ctrl_busy = false;
+    bmi_submit(b, one, 1, b->cfg.amsdu);
 }
 
 static int64_t datagram_id(const uint8_t *p, size_t len) {
@@ -55,9 +54,13 @@ static void handle_udp(rx_ctx *c, const uint8_t *p, size_t len, uint16_t sport) 
 
     switch (b->state) {
     case BMI_RX_DONE:
-        if (id < 0 && sport == b->peer_sport) { send_report(b); return; }
-        [[fallthrough]];   /* a positive id may start a new session */
+        if (sport == b->peer_sport) {
+            if (id < 0) { send_report(b); return; }
+            if (id != 1) return;                     /* late / duplicate data of the finished run */
+        }
+        [[fallthrough]];   /* new client (or same port restarting at 1) starts a new session */
     case BMI_RX_WAITING:
+    new_session:
         if (id <= 0) return;                         /* stale FINs from an earlier run */
         bmi_rxstats_reset(&b->rx);
         memset(&b->result, 0, sizeof b->result);
@@ -67,7 +70,11 @@ static void handle_udp(rx_ctx *c, const uint8_t *p, size_t len, uint16_t sport) 
         bmi_interval_reset(b, now_of(c));
         break;
     case BMI_RX_RUNNING:
-        if (sport != b->peer_sport) return;
+        if (sport != b->peer_sport) {
+            /* the old client vanished without a FIN: let a new one take over */
+            if (id > 0 && now_of(c) - b->rx.last_rx_us >= BMI_RX_TAKEOVER_US) goto new_session;
+            return;
+        }
         break;
     default:
         return;

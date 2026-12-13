@@ -208,7 +208,55 @@ static void test_start_requires_idle(void) {
     CHECK_EQ(bmi_tx_start(&b), BMI_ESTATE);
 }
 
+static void test_restart_refused_while_in_hw(void) {
+    bmi_cfg c = base_cfg(); setup(c);
+    fp.auto_release = false;
+    bmi_tx_poll(&b);
+    fp.now += 1000000; bmi_tx_poll(&b);                 /* FIN out, ctrl in HW */
+    bmi_stats s = { .datagrams = 14 };
+    uint8_t rp[128], f[400]; bmi_report_encode(rp, -15, &s);
+    bmi_rx_input(&b, f, mk_rx(f, &c, 5001, 5001, rp, 128));
+    CHECK_EQ(bmi_get_state(&b), BMI_TX_DONE);
+    CHECK_EQ(bmi_tx_start(&b), BMI_ESTATE);
+    fake_plat_release_all(&fp);
+    CHECK_EQ(bmi_tx_start(&b), BMI_OK);
+}
+
+static void test_bad_release_ignored(void) {
+    setup(base_cfg());
+    fp.auto_release = false;
+    bmi_tx_poll(&b);
+    CHECK_EQ(fp.nframes, 14);
+    bmi_txbuf *x = fp.outstanding[0];
+    bmi_tx_done(&b, x); bmi_tx_done(&b, x);             /* double release */
+    bmi_txbuf foreign = { .data = 0, .len = 0, .index = 999 };
+    bmi_tx_done(&b, &foreign);                          /* out of range */
+    bmi_tx_poll(&b);
+    CHECK_EQ(fp.nframes, 15);
+    CHECK_EQ(fake_frame_iperf_id(&fp, 14, false), 15);
+}
+
+static void test_release_of_held_ignored(void) {
+    setup(base_cfg());
+    fp.accept_limit = 3; bmi_tx_poll(&b);               /* 3 accepted, 4 held */
+    for (unsigned i = 0; i < b.held_n; i++) bmi_tx_done(&b, b.held[i]);
+    fp.accept_limit = -1; bmi_tx_poll(&b); bmi_tx_poll(&b);
+    for (unsigned i = 0; i < fp.nframes; i++) CHECK_EQ(fake_frame_iperf_id(&fp, i, false), i + 1);
+    /* no slot may be in flight twice: with auto release every sent frame was released once */
+    CHECK(b.free_top <= b.cfg.pool_count);
+}
+
+static void test_fin_gives_up_when_ctrl_stuck(void) {
+    setup(base_cfg());
+    enter_fin();
+    fp.auto_release = false;
+    for (int i = 0; i < 400 && bmi_get_state(&b) == BMI_TX_FIN; i++) { fp.now += 10000; bmi_tx_poll(&b); }
+    CHECK_EQ(bmi_get_state(&b), BMI_TX_DONE);
+}
+
 int main(void) {
+    RUN(test_restart_refused_while_in_hw); RUN(test_bad_release_ignored);
+    RUN(test_release_of_held_ignored); RUN(test_fin_gives_up_when_ctrl_stuck);
     RUN(test_ids_consecutive_msdu); RUN(test_amsdu_batches); RUN(test_amsdu_last_unpadded);
     RUN(test_timestamp_once_per_batch); RUN(test_only_seq_ts_change); RUN(test_busy_resubmits_same);
     RUN(test_no_release_stalls); RUN(test_fin_after_duration); RUN(test_fin_retries_and_gives_up);

@@ -78,12 +78,13 @@ typedef struct bmi {
     bmi_txbuf   *bufs;          /* pool_count data slots + 1 control slot (last) */
     uint16_t    *free_stack;
     uint16_t     free_top;
-    bool         ctrl_busy;
+    uint8_t     *in_hw;        /* per slot: accepted by tx(), not yet released */
+    uint16_t     in_hw_n;
     uint16_t     slot_len;      /* padded length of a data slot buffer */
     uint16_t     iperf_off;     /* offset of UDP payload in a data slot */
     /* TX */
     int64_t      next_id;
-    uint64_t     start_us, last_batch_us, fin_last_us;
+    uint64_t     start_us, last_batch_us, fin_last_us, fin_start_us;
     unsigned     fin_sent;
     bmi_txbuf   *held[BMI_MAX_BATCH];
     unsigned     held_n;
