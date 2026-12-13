@@ -1,0 +1,71 @@
+/*
+ * Copyright (c) 2026 The bare-metal-iperf2 authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <string.h>
+#include "bmiperf.h"
+#include "iperf_wire.h"
+
+#define ROUND_UP(x, a) (((x) + ((a) - 1)) & ~(size_t)((a) - 1))
+
+void bmi_cfg_defaults(bmi_cfg *c) {
+    memset(c, 0, sizeof *c);
+    c->own_port = 5001;
+    c->peer_port = 5001;
+    c->payload_len = 1470;
+    c->duration_ms = 10000;
+    c->batch = 7;
+    c->pool_count = 14;
+}
+
+static bool cfg_valid(const bmi_cfg *c) {
+    if (c->batch == 0 || c->batch > BMI_MAX_BATCH) return false;
+    if (c->pool_count < c->batch) return false;
+    if (c->payload_len < BMI_CLIENT_HDR_LEN || c->payload_len > BMI_PAYLOAD_MAX) return false;
+    return true;
+}
+
+static size_t slot_bytes(const bmi_cfg *c) {
+    size_t pl = c->payload_len > BMI_SERVER_RPT_LEN ? c->payload_len : BMI_SERVER_RPT_LEN;
+    return ROUND_UP(BMI_SUBFRAME_HDR + BMI_L3L4_HDRS + pl + 3, 4);
+}
+
+size_t bmi_pool_bytes(const bmi_cfg *c) {
+    if (!cfg_valid(c)) return 0;
+    size_t n = (size_t)c->pool_count + 1;
+    size_t sz = n * slot_bytes(c);
+    sz = ROUND_UP(sz, 8) + n * sizeof(bmi_txbuf);
+    sz = ROUND_UP(sz, 8) + (size_t)c->pool_count * sizeof(uint16_t);
+    return sz + 8; /* slack for aligning the caller's pointer */
+}
+
+bmi_err bmi_init(bmi *b, const bmi_platform *p, const bmi_cfg *cfg, void *pool_mem, size_t pool_size) {
+    if (!b || !p || !cfg || !p->now_us || !p->tx || !pool_mem) return BMI_EINVAL;
+    if (!cfg_valid(cfg)) return BMI_EINVAL;
+    if (pool_size < bmi_pool_bytes(cfg)) return BMI_ENOMEM;
+
+    memset(b, 0, sizeof *b);
+    b->plat = *p;
+    b->cfg = *cfg;
+    b->state = BMI_IDLE;
+
+    uintptr_t a = ((uintptr_t)pool_mem + 7) & ~(uintptr_t)7;
+    size_t n = (size_t)cfg->pool_count + 1;
+    size_t sl = slot_bytes(cfg);
+    uint8_t *data = (uint8_t *)a;
+    a = ROUND_UP(a + n * sl, 8);
+    b->bufs = (bmi_txbuf *)a;
+    a = ROUND_UP(a + n * sizeof(bmi_txbuf), 8);
+    b->free_stack = (uint16_t *)a;
+    b->slot_len = (uint16_t)sl;
+    for (size_t i = 0; i < n; i++) {
+        b->bufs[i].data = data + i * sl;
+        b->bufs[i].len = 0;
+        b->bufs[i].index = (uint16_t)i;
+    }
+    return BMI_OK;
+}
+
+bmi_state bmi_get_state(const bmi *b) { return b->state; }
+
+void bmi_get_result(const bmi *b, bmi_result *out) { *out = b->result; }

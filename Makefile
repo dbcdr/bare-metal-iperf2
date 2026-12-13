@@ -1,0 +1,42 @@
+CC      ?= cc
+CSTD    := $(shell echo 'int main(void){return 0;}' | $(CC) -std=c23 -x c - -o /dev/null 2>/dev/null && echo c23 || echo c2x)
+WARN    := -Wall -Wextra -Werror
+CFLAGS  ?= -O2
+CFLAGS  += -std=$(CSTD) $(WARN) -Iinclude
+SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -g
+
+SRCS    := $(wildcard src/*.c)
+OBJS    := $(patsubst src/%.c,build/obj/%.o,$(SRCS))
+TESTS   := $(patsubst tests/%.c,build/tests/%,$(wildcard tests/test_*.c))
+TESTSUP := $(filter-out tests/test_%.c,$(wildcard tests/*.c))
+
+.PHONY: all test tap template clean
+
+all: build/libbmiperf.a
+
+build/obj/%.o: src/%.c $(wildcard src/*.h) include/bmiperf.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/libbmiperf.a: $(OBJS)
+	@mkdir -p $(dir $@)
+	$(AR) rcs $@ $^
+
+build/tests/%: tests/%.c $(SRCS) $(TESTSUP) $(wildcard src/*.h tests/*.h) include/bmiperf.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SAN) -Isrc -Itests $< $(SRCS) $(TESTSUP) -o $@
+
+test: $(TESTS)
+	@set -e; for t in $(TESTS); do ./$$t; done; echo "ALL TESTS PASSED"
+
+tap: build/bmi-tap
+
+build/bmi-tap: port/linux-tap/bmi_tap.c build/libbmiperf.a
+	$(CC) $(CFLAGS) $< build/libbmiperf.a -o $@
+
+template: port/template/port.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -c $< -o build/port_template.o
+
+clean:
+	rm -rf build
