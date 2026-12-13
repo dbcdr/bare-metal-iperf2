@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 The bare-metal-iperf2 authors
+# SPDX-License-Identifier: Apache-2.0
 # One-time host setup for the TAP interop tests. Run with sudo.
 #   PC side (stock iperf): 192.168.77.1 on bmi0
 #   emulated target (bmi-tap): 192.168.77.2 / 02:00:00:00:00:02

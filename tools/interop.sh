@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 The bare-metal-iperf2 authors
+# SPDX-License-Identifier: Apache-2.0
 # Interop tests: bmi-tap (emulated target) against stock iperf2 over the TAP set up by tap-setup.sh.
 set -u
 cd "$(dirname "$0")/.."
