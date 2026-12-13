@@ -33,7 +33,6 @@ minimum is patched per push.
     the HW adds the 802.11 header.
 - RX accepts full 802.11 data frames (decrypted by HW, FCS removed by HW), with
   or without A-MSDU.
-- Answer ARP requests for our IP so the PC can reach the target.
 - Portable C23, no heap, no OS, no libc beyond `memcpy`/`memset`.
 
 ## Non-goals
@@ -41,7 +40,10 @@ minimum is patched per push.
 TCP; rate-limited/paced UDP; IPv6; multiple parallel streams; bidirectional
 (`-d`, `--full-duplex`, `-R`) tests; IP fragmentation (payload must fit in one
 frame); iperf2 enhanced (`-e`) extended stats / trip-times / histograms /
-isochronous; ICMP; DHCP (addresses are configured statically).
+isochronous; ICMP; DHCP; ARP (neither answering nor sending) and any
+address learning — all IPs and MACs are provided by the user. The PC side
+needs a static neighbour entry for the target (`ip neigh add <target-ip>
+lladdr <target-mac> dev <if>`).
 
 ## Anti-goals
 
@@ -71,14 +73,12 @@ Every source file has a short header: copyright + `SPDX-License-Identifier: Apac
 - Execution context (user-confirmed): all library entry points
   (`bmi_tx_poll`, `bmi_rx_input`, `bmi_tx_done`) are called from the single
   main loop, never from interrupts. No locking/atomics needed; `tx()` may be
-  called from inside `bmi_rx_input()` (ARP replies, server report go out
-  inline).
+  called from inside `bmi_rx_input()` (server report goes out inline).
 - Topology (Claude's default, user to correct): target is a station
   associated to an AP; the PC peer is behind/through that AP. HW sends every
   frame to the AP (RA = BSSID). A-MSDU subframe DA = PC's MAC, SA = own MAC.
   On RX (FromDS frames) the real source is addr3 (addr2 = AP); 4-address
-  frames use addr4. Learning the peer MAC uses the source address resolved
-  this way (or the A-MSDU subframe SA).
+  frames use addr4. (Only relevant for filtering; nothing is learned.)
 - RX crypto leftovers: if the HW leaves a CCMP/GCMP header or MIC in the
   frame, `bmi_cfg` has `rx_skip_after_hdr` / `rx_trim_tail` (default 0).
 
@@ -123,8 +123,8 @@ State is all in the caller-owned `bmi` struct plus caller-provided pool memory.
 
 ### Configuration (`bmi_cfg`)
 
-Own MAC + IPv4, peer MAC + IPv4 (peer MAC needed for A-MSDU DA; in RX mode it
-can be learned from received frames), local/remote UDP ports (default 5001),
+Own MAC + IPv4, peer MAC + IPv4 (all user-provided, never discovered or
+learned; peer MAC is the A-MSDU subframe DA), local/remote UDP ports (default 5001),
 UDP payload length (iperf `-l`, default 1470), test duration, A-MSDU on/off,
 subframes per A-MSDU (1..7), pool size, report interval.
 
@@ -167,13 +167,12 @@ hot path never branches on test phase beyond the duration check.
    Control if QoS and the Order bit is set.
 2. A-MSDU Present bit (QoS Control bit 7) → iterate subframes
    (DA 6 | SA 6 | len 2 | LLC+data | pad to 4); otherwise one MSDU.
-3. LLC/SNAP ethertype: 0x0806 ARP → reply if target IP is ours (reply sent
-   through `tx()` in the configured framing mode); 0x0800 IPv4 → continue.
+3. LLC/SNAP ethertype: 0x0800 IPv4 → continue; anything else dropped.
 4. IPv4: version 4, no fragments, dst = our IP, proto UDP, dst port = ours.
    (IP header checksum verification: optional, off by default — HW already
    validated FCS.)
 5. iperf datagram: first packet with positive seqno starts a session
-   (record peer IP/port/MAC, start time, honour `HEADER_SEQNO64B` like
+   (record peer UDP port, start time; accept only the configured peer IP, honour `HEADER_SEQNO64B` like
    `Listener.cpp` ~1193). Per packet: bytes, datagrams, loss/out-of-order by
    seqno gaps, jitter (RFC 1889 running estimator from sender timestamp vs
    local `now_us()`), matching iperf2 server semantics.
@@ -196,7 +195,7 @@ callback every N seconds with interval stats.
 ```
 bare-metal-iperf2/
   include/bmiperf.h          public API
-  src/                       library (wire.c, tx.c, rx.c, wifi80211.c, arp.c)
+  src/                       library (wire.c, tx.c, rx.c, wifi80211.c)
   port/linux-tap/            host shim emulating the WiFi API over a TAP dev
   port/template/             skeleton port for the real target
   tests/                     host unit tests
@@ -207,7 +206,7 @@ bare-metal-iperf2/
 ### Testing
 
 - Unit tests (host): 802.11 header length variants, A-MSDU walking incl.
-  padding/truncated frames, ARP reply bytes, pool build byte-exact against
+  padding/truncated frames, pool build byte-exact against
   known-good frames, per-push patch only touches the 16 seqno/ts bytes,
   loss/out-of-order/jitter math, server report encode/decode.
 - Interop (host): `port/linux-tap` acts as the WiFi HW — on TX it strips our
@@ -220,11 +219,12 @@ bare-metal-iperf2/
 
 ## Calls made by Claude (for review)
 
+- Addressing (user-decided): own/peer IP and MAC are all user-provided; no
+  ARP and no learning. Interop tests add a static neighbour entry on the PC.
+
 - Fixed IP ID + DF, UDP checksum 0 → per-push update is seqno + timestamp only.
 - Timestamp read once per batch (≤7 datagrams), not per datagram.
 - TX buffer release via `bmi_tx_done()` callback; pool size configurable.
-- Static addressing; ARP replies only (we never send ARP requests — peer MAC
-  is configured or learned from RX).
 - C23 with `-std=c23`, Makefile build, Linux TAP shim for interop tests.
 - STA-behind-AP topology default (see Constraints); the TAP shim fabricates
   FromDS QoS data frames accordingly.
