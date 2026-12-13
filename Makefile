@@ -24,7 +24,7 @@ build/libbmiperf.a: $(OBJS)
 
 build/tests/%: tests/%.c $(SRCS) $(TESTSUP) $(wildcard src/*.h tests/*.h) include/bmiperf.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(SAN) -Isrc -Itests $< $(SRCS) $(TESTSUP) -o $@
+	$(CC) $(CFLAGS) $(SAN) -Isrc -Itests $< $(SRCS) $(TESTSUP) -lm -o $@
 
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do ./$$t; done; echo "ALL TESTS PASSED"
