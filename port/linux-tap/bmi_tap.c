@@ -27,6 +27,7 @@ typedef struct {
     bmi *b;
     uint8_t own_mac[6];
     uint8_t peer_mac[6];
+    uint32_t own_ip;
 } tap_ctx;
 
 static uint64_t now_us(void *c) {
@@ -69,8 +70,27 @@ static int hw_tx(void *c, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
     return (int)i;
 }
 
+/* Test-harness only: the Linux TAP drops static neighbour entries whenever it loses carrier
+ * (no process holding it open), so the shim answers ARP for the emulated target. The library
+ * itself never does ARP; on real hardware the PC uses a static neighbour entry. */
+static bool answer_arp(tap_ctx *t, const uint8_t *eth, size_t len) {
+    if (len < 42 || eth[12] != 0x08 || eth[13] != 0x06) return false;
+    const uint8_t *a = eth + 14;
+    if (a[6] != 0 || a[7] != 1) return true;                           /* not a request */
+    uint32_t tip = (uint32_t)a[24] << 24 | a[25] << 16 | a[26] << 8 | a[27];
+    if (tip != t->own_ip) return true;
+    uint8_t r[42];
+    memcpy(r, eth + 6, 6); memcpy(r + 6, t->own_mac, 6); r[12] = 0x08; r[13] = 0x06;
+    memcpy(r + 14, a, 6); r[20] = 0; r[21] = 2;                         /* reply */
+    memcpy(r + 22, t->own_mac, 6); memcpy(r + 28, a + 24, 4);           /* sender = us */
+    memcpy(r + 32, a + 8, 10);                                          /* target = requester */
+    if (write(t->fd, r, sizeof r) < 0) perror("arp reply");
+    return true;
+}
+
 static void hw_rx(tap_ctx *t, const uint8_t *eth, size_t len) {
     if (len < 14) return;
+    if (answer_arp(t, eth, len)) return;
     static const uint8_t bssid[6] = {0x02, 0, 0, 0, 0, 0xAA};
     uint8_t f[2400];
     size_t o = 0;
@@ -169,6 +189,7 @@ int main(int argc, char **argv) {
     cfg.interval_ms = interval * 1000;
     cfg.on_interval = on_interval;
     memcpy(t.peer_mac, cfg.peer_mac, 6);
+    t.own_ip = cfg.own_ip;
     memcpy(t.own_mac, cfg.own_mac, 6);
 
     t.fd = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
