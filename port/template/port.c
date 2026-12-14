@@ -38,7 +38,9 @@ static int port_tx(void *ctx, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
     void *p[BMI_MAX_BATCH];
     uint32_t sz[BMI_MAX_BATCH];
     for (unsigned i = 0; i < n; i++) { p[i] = bufs[i]->data; sz[i] = bufs[i]->len; }
-    (void)amsdu;                                  /* PORT: pass the A-MSDU choice to the driver */
+    /* amsdu always equals cfg.amsdu (chosen per test in port_iperf_run). If the driver takes
+     * the A-MSDU choice per call, pass it here; if it is a HW mode, it was set before start. */
+    (void)amsdu;
     int k = wifi_tx(p, sz, (int)n);
     return k < 0 ? 0 : k;                         /* accepted, counted from the first; 0 = busy */
 }
@@ -65,7 +67,8 @@ void port_on_rx_frame(const uint8_t *const bufs[], unsigned nbufs, size_t len) {
     bmi_rx_input_chain(&g_bmi, bufs, nbufs, len);
 }
 
-int port_iperf_run(bool tx_mode) {
+/* tx_mode/amsdu: chosen by the user for each test. */
+int port_iperf_run(bool tx_mode, bool amsdu) {
     bmi_cfg cfg;
     bmi_cfg_defaults(&cfg);
     /* PORT: fill in addresses (all user-provided; no ARP is done). */
@@ -74,12 +77,14 @@ int port_iperf_run(bool tx_mode) {
     for (int i = 0; i < 6; i++) { cfg.own_mac[i] = own_mac[i]; cfg.peer_mac[i] = peer_mac[i]; }
     cfg.own_ip  = 0xC0A84D02;   /* 192.168.77.2 */
     cfg.peer_ip = 0xC0A84D01;   /* 192.168.77.1 */
-    cfg.amsdu = false;          /* true if the peer supports A-MSDU */
+    cfg.amsdu = amsdu;          /* TX framing for this test; RX accepts both regardless */
     cfg.batch = 7;
     cfg.duration_ms = 10000;
 
     const bmi_platform plat = { .ctx = 0, .now_us = port_now_us, .tx = port_tx, .log = 0 };
     if (bmi_init(&g_bmi, &plat, &cfg, g_pool, sizeof g_pool) != BMI_OK) return -1;
+    /* PORT: if A-MSDU is a driver/HW mode rather than a per-call flag, set it to
+     * cfg.amsdu here, before the first frame (the FIN and server report use it too). */
     if ((tx_mode ? bmi_tx_start(&g_bmi) : bmi_rx_start(&g_bmi)) != BMI_OK) return -1;
 
     for (;;) {

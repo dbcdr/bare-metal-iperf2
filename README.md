@@ -119,13 +119,19 @@ Each `bmi_txbuf` has `data` and `len`: the bytes to send, without the 802.11 hea
   order: DA/SA/length, LLC/SNAP, IPv4, UDP, payload, padded to 4 bytes. The last one
   is unpadded unless `amsdu_pad_last` is set. The hardware concatenates them.
 
+A-MSDU is chosen per test by the user through `cfg.amsdu`; the `amsdu` argument of
+`tx()` is always equal to it, for every frame of the test (data, FIN and, in RX mode,
+the server report). If the driver takes the choice per call, pass it on; if it is a
+driver or HW mode, set that mode from `cfg.amsdu` before `bmi_tx_start()` /
+`bmi_rx_start()`. RX does not depend on `cfg.amsdu`: both framings are accepted.
+
 A port for a driver call of the form `tx(void *payload[], uint32_t sizes[], int n)`:
 
 ```c
 static int port_tx(void *ctx, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
     void *p[BMI_MAX_BATCH]; uint32_t sz[BMI_MAX_BATCH];
     for (unsigned i = 0; i < n; i++) { p[i] = bufs[i]->data; sz[i] = bufs[i]->len; }
-    int k = wifi_tx(p, sz, (int)n /* , amsdu: however your driver selects A-MSDU */);
+    int k = wifi_tx(p, sz, (int)n);   /* amsdu == cfg.amsdu: per-call flag or preset HW mode */
     return k < 0 ? 0 : k;      /* accepted count; 0 = busy, try again later */
 }
 ```
@@ -258,7 +264,7 @@ Throughput = `bytes * 8 / duration_us` Mbit/s.
    end with `r.peer_valid`.
 5. Target RX with the PC as client; check `r.local` against the PC's numbers.
 6. Raise `pool_count` if `bmi_tx_poll()` often finds all buffers in the hardware;
-   try `amsdu = true` if the PC side supports A-MSDU.
+   repeat with `amsdu = true` to test A-MSDU (the PC side must accept it).
 
 ## Configuration (`bmi_cfg`, start from `bmi_cfg_defaults`)
 
@@ -268,7 +274,7 @@ Throughput = `bytes * 8 / duration_us` Mbit/s.
 | `own_port`, `peer_port` | 5001 | UDP ports (target listens on `own_port`, sends to `peer_port`) |
 | `payload_len` | 1470 | TX UDP payload (iperf `-l`), 76..2251 |
 | `duration_ms` | 10000 | TX test length |
-| `amsdu` | false | A-MSDU framing for everything the target sends (peer must support it) |
+| `amsdu` | false | A-MSDU framing for everything the target sends, chosen per test (peer must accept it); RX takes both |
 | `batch` | 7 | datagrams per `tx()` call, 1..7 |
 | `amsdu_pad_last` | false | pad the last A-MSDU subframe too |
 | `pool_count` | 14 | TX buffers (batch..4096); raise it if the HW holds buffers long |
