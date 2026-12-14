@@ -19,9 +19,14 @@ static size_t mk_frame(uint8_t *out, uint8_t fc0, uint8_t fc1, bool amsdu, const
     return h + blen;
 }
 
-typedef struct { int n; const uint8_t *p[16]; size_t len[16]; } got_t;
-static void collect(void *u, const uint8_t *llc, size_t len) {
-    got_t *g = u; if (g->n < 16) { g->p[g->n] = llc; g->len[g->n] = len; } g->n++;
+typedef struct { int n; const uint8_t *p[16]; size_t len[16], avail[16]; uint8_t data[16][256]; } got_t;
+static void collect(void *u, bmi_view m) {
+    got_t *g = u;
+    if (g->n < 16) {
+        g->p[g->n] = m.p; g->len[g->n] = m.len; g->avail[g->n] = m.avail;
+        memcpy(g->data[g->n], m.p, m.avail);       /* m.p may point to a scratch copy */
+    }
+    g->n++;
 }
 
 static void test_hdrlen_plain_data(void) { uint8_t f[64] = {0x08, 0x02}; bool a = true;
@@ -50,7 +55,7 @@ static void test_single_msdu_delivered(void) {
     size_t n = mk_frame(f, 0x88, 0x02, false, body, 100);
     got_t g = {0};
     CHECK_EQ(bmi_80211_for_each_msdu(f, n, 0, 0, collect, &g), 1);
-    CHECK_EQ(g.n, 1); CHECK_EQ(g.len[0], 100); CHECK(g.p[0] == f + 26);
+    CHECK_EQ(g.n, 1); CHECK_EQ(g.len[0], 100); CHECK_EQ(g.avail[0], 100); CHECK(g.p[0] == f + 26);
 }
 
 static size_t mk_sub(uint8_t *o, size_t len, bool pad) {
@@ -91,6 +96,74 @@ static void test_skip_and_trim(void) {
     CHECK_EQ(bmi_80211_for_each_msdu(f, 30, 8, 8, collect, &g), 0);  /* too short after skip/trim */
 }
 
+/* ---- chains of fixed-size buffers ---- */
+
+/* Splits f[0..n) into buffers of `bs` bytes (last one exactly the remainder, so ASan
+ * catches any read past the frame) and runs the chain walker. */
+static int run_chain(const uint8_t *f, size_t n, size_t bs, uint16_t skip, uint16_t trim, got_t *g) {
+    static const uint8_t *bufs[4096]; static uint8_t *heap[4096]; unsigned nb = 0;
+    for (size_t o = 0; o < n; o += bs) {
+        size_t k = n - o < bs ? n - o : bs;
+        heap[nb] = malloc(k); memcpy(heap[nb], f + o, k); bufs[nb] = heap[nb]; nb++;
+    }
+    int r = bmi_80211_for_each_msdu_chain(bufs, nb, bs, n, skip, trim, collect, g);
+    for (unsigned i = 0; i < nb; i++) free(heap[i]);
+    return r;
+}
+
+static void check_chain_matches(const uint8_t *f, size_t n, uint16_t skip, uint16_t trim) {
+    static got_t ref, g;
+    memset(&ref, 0, sizeof ref);
+    int nref = bmi_80211_for_each_msdu(f, n, skip, trim, collect, &ref);
+    CHECK(nref > 0);
+    for (size_t bs = 1; bs <= 600; bs++) {
+        memset(&g, 0, sizeof g);
+        int k = run_chain(f, n, bs, skip, trim, &g);
+        if (k != nref) { CHECK_EQ(k, nref); fprintf(stderr, "  buffer size %zu\n", bs); return; }
+        for (int i = 0; i < k; i++) {
+            if (g.len[i] != ref.len[i] || g.avail[i] != ref.avail[i] ||
+                memcmp(g.data[i], ref.data[i], ref.avail[i]) != 0) {
+                CHECK(!"msdu differs"); fprintf(stderr, "  buffer size %zu, msdu %d\n", bs, i); return;
+            }
+        }
+    }
+}
+
+/* Every buffer size from 1 to 600 bytes puts every header across a boundary somewhere. */
+static void test_chain_amsdu_matches_contiguous(void) {
+    static uint8_t body[4000], f[4100]; size_t o = 0;
+    const size_t lens[] = {300, 301, 999, 20, 600, 1, 513};
+    for (int i = 0; i < 7; i++) o += mk_sub(body + o, lens[i], i < 6);
+    size_t n = mk_frame(f, 0x88, 0x02, true, body, o);
+    check_chain_matches(f, n, 0, 0);
+}
+
+static void test_chain_msdu_matches_contiguous(void) {
+    static uint8_t body[1600], f[1700];
+    for (int i = 0; i < 1500; i++) body[i] = (uint8_t)(i * 7);
+    size_t n = mk_frame(f, 0x88, 0x03, false, body, 1500);         /* 4-address: 32-byte header */
+    check_chain_matches(f, n, 0, 0);
+    check_chain_matches(f, n, 8, 8);                                /* crypto header + MIC */
+}
+
+/* Readable bytes per MSDU are capped at BMI_RX_PEEK; the length is the real one. */
+static void test_msdu_view_capped(void) {
+    static uint8_t body[1600], f[1700]; static got_t g; memset(&g, 0, sizeof g);
+    size_t n = mk_frame(f, 0x88, 0x02, false, body, 1500);
+    CHECK_EQ(bmi_80211_for_each_msdu(f, n, 0, 0, collect, &g), 1);
+    CHECK_EQ(g.len[0], 1500); CHECK_EQ(g.avail[0], BMI_RX_PEEK);
+}
+
+static void test_chain_too_short_ignored(void) {
+    static uint8_t body[1600], f[1700]; static got_t g; memset(&g, 0, sizeof g);
+    size_t n = mk_frame(f, 0x88, 0x02, false, body, 900);    /* 926 bytes: 2 x 512 */
+    const uint8_t *bufs[2] = {f, f + 512};
+    CHECK_EQ(bmi_80211_for_each_msdu_chain(bufs, 2, 512, n, 0, 0, collect, &g), 1);
+    CHECK_EQ(bmi_80211_for_each_msdu_chain(bufs, 1, 512, n, 0, 0, collect, &g), 0);  /* len > 1 x 512 */
+    CHECK_EQ(bmi_80211_for_each_msdu_chain(bufs, 2, 0, n, 0, 0, collect, &g), 0);
+    CHECK_EQ(bmi_80211_for_each_msdu_chain(bufs, 0, 512, 0, 0, 0, collect, &g), 0);
+}
+
 /* ---- IPv4/UDP filter ---- */
 static bmi_cfg cfg(void) {
     bmi_cfg c; bmi_cfg_defaults(&c);
@@ -109,18 +182,31 @@ static size_t mk_udp(uint8_t *o, size_t plen) {
     return 36 + plen;
 }
 
+static bmi_view whole(const uint8_t *p, size_t n) { return (bmi_view){p, n, n}; }
+
 static void test_udp_filter_accepts(void) {
-    bmi_cfg c = cfg(); uint8_t p[300]; size_t n = mk_udp(p, 200), pl = 0; uint16_t sp = 0;
-    const uint8_t *r = bmi_ipv4_udp_payload(p, n, &c, &pl, &sp);
-    CHECK(r == p + 36); CHECK_EQ(pl, 200); CHECK_EQ(sp, 40000);
+    bmi_cfg c = cfg(); uint8_t p[300]; size_t n = mk_udp(p, 200); bmi_view pl; uint16_t sp = 0;
+    CHECK(bmi_ipv4_udp_payload(whole(p, n), &c, &pl, &sp));
+    CHECK(pl.p == p + 36); CHECK_EQ(pl.len, 200); CHECK_EQ(pl.avail, 200); CHECK_EQ(sp, 40000);
     /* trailing bytes beyond IPv4 total length are ignored */
-    r = bmi_ipv4_udp_payload(p, n + 3, &c, &pl, &sp);
-    CHECK(r == p + 36); CHECK_EQ(pl, 200);
+    CHECK(bmi_ipv4_udp_payload(whole(p, n + 3), &c, &pl, &sp));
+    CHECK(pl.p == p + 36); CHECK_EQ(pl.len, 200); CHECK_EQ(pl.avail, 200);
+}
+
+/* Only the first `avail` bytes are readable: lengths are checked against len, reads stay in avail. */
+static void test_udp_filter_partial_view(void) {
+    bmi_cfg c = cfg(); uint8_t p[300]; size_t n = mk_udp(p, 200); bmi_view pl; uint16_t sp;
+    uint8_t *h = malloc(56); memcpy(h, p, 56);                    /* ASan: nothing past avail */
+    CHECK(bmi_ipv4_udp_payload((bmi_view){h, 56, n}, &c, &pl, &sp));
+    CHECK(pl.p == h + 36); CHECK_EQ(pl.len, 200); CHECK_EQ(pl.avail, 20);
+    CHECK(!bmi_ipv4_udp_payload((bmi_view){h, 35, n}, &c, &pl, &sp));   /* headers not readable */
+    CHECK(!bmi_ipv4_udp_payload((bmi_view){h, 56, 100}, &c, &pl, &sp)); /* IP total > MSDU len */
+    free(h);
 }
 
 static void test_udp_filter_rejects(void) {
-    bmi_cfg c = cfg(); uint8_t p[300]; size_t n, pl; uint16_t sp;
-#define REJ(mut) do { n = mk_udp(p, 200); mut; CHECK(bmi_ipv4_udp_payload(p, n, &c, &pl, &sp) == NULL); } while (0)
+    bmi_cfg c = cfg(); uint8_t p[300]; size_t n; bmi_view pl; uint16_t sp;
+#define REJ(mut) do { n = mk_udp(p, 200); mut; CHECK(!bmi_ipv4_udp_payload(whole(p, n), &c, &pl, &sp)); } while (0)
     REJ(put_be16(p + 6, 0x86DD));
     REJ(put_be32(p + 8 + 16, 0xC0A84D03));
     REJ(put_be32(p + 8 + 12, 0xC0A84D09));
@@ -143,6 +229,8 @@ int main(void) {
     RUN(test_hdrlen_nonqos_order_no_htc); RUN(test_hdrlen_rejects_mgmt); RUN(test_hdrlen_rejects_null);
     RUN(test_hdrlen_short); RUN(test_amsdu_flag); RUN(test_single_msdu_delivered);
     RUN(test_amsdu_three_subframes); RUN(test_amsdu_truncated_subframe); RUN(test_skip_and_trim);
-    RUN(test_udp_filter_accepts); RUN(test_udp_filter_rejects);
+    RUN(test_udp_filter_accepts); RUN(test_udp_filter_rejects); RUN(test_udp_filter_partial_view);
+    RUN(test_chain_amsdu_matches_contiguous); RUN(test_chain_msdu_matches_contiguous);
+    RUN(test_msdu_view_capped); RUN(test_chain_too_short_ignored);
     TEST_MAIN_END("test_wifi80211");
 }

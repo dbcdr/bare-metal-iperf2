@@ -23,6 +23,7 @@ static void test_defaults(void) {
     CHECK_EQ(c.batch, 7); CHECK_EQ(c.pool_count, 14);
     CHECK(!c.amsdu); CHECK(!c.amsdu_pad_last); CHECK(c.compact_pool);
     CHECK_EQ(c.rx_skip_after_hdr, 0); CHECK_EQ(c.rx_trim_tail, 0);
+    CHECK_EQ(c.rx_buf_size, 512);
 }
 
 static void test_rejects_bad_batch(void) {

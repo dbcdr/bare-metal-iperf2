@@ -112,7 +112,17 @@ static void hw_rx(tap_ctx *t, const uint8_t *eth, size_t len) {
     static const uint8_t llc[6] = {0xAA, 0xAA, 0x03, 0, 0, 0};
     memcpy(f + o, llc, 6); memcpy(f + o + 6, eth + 12, 2);
     memcpy(f + o + 8, eth + 14, len - 14);
-    bmi_rx_input(t->b, f, o + body);
+    /* Like the target HW: hand the frame over as a chain of rx_buf_size-byte buffers. */
+    static uint8_t chain[8][512];
+    const uint8_t *bufs[8];
+    size_t flen = o + body, bs = t->b->cfg.rx_buf_size;
+    unsigned nb = 0;
+    if (bs > sizeof chain[0]) bs = sizeof chain[0];
+    for (size_t c = 0; c < flen && nb < 8; c += bs, nb++) {
+        memcpy(chain[nb], f + c, flen - c < bs ? flen - c : bs);
+        bufs[nb] = chain[nb];
+    }
+    bmi_rx_input_chain(t->b, bufs, nb, flen);
 }
 
 [[noreturn]] static void usage(void);

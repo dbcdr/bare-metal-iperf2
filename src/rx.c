@@ -47,10 +47,11 @@ static uint64_t now_of(rx_ctx *c) {
     return c->now;
 }
 
-static void handle_udp(rx_ctx *c, const uint8_t *p, size_t len, uint16_t sport) {
+static void handle_udp(rx_ctx *c, bmi_view d, uint16_t sport) {
     bmi *b = c->b;
-    if (len < BMI_UDP_DGRAM_LEN) return;
-    int64_t id = datagram_id(p, len);
+    if (d.avail < BMI_UDP_DGRAM_LEN) return;
+    const uint8_t *p = d.p;
+    int64_t id = datagram_id(p, d.avail);
 
     switch (b->state) {
     case BMI_RX_DONE:
@@ -83,7 +84,7 @@ static void handle_udp(rx_ctx *c, const uint8_t *p, size_t len, uint16_t sport) 
     uint64_t now = now_of(c);
     if (id > 0) {
         uint64_t sent = (uint64_t)get_be32(p + 4) * 1000000 + get_be32(p + 8);
-        bmi_rxstats_packet(&b->rx, id, sent, now, (uint32_t)len);
+        bmi_rxstats_packet(&b->rx, id, sent, now, (uint32_t)d.len);
         if (b->cfg.interval_ms && b->cfg.on_interval &&
             now - b->ival_start_us >= (uint64_t)b->cfg.interval_ms * 1000) {
             bmi_stats cur;
@@ -100,16 +101,15 @@ static void handle_udp(rx_ctx *c, const uint8_t *p, size_t len, uint16_t sport) 
     send_report(b);
 }
 
-static void on_msdu(void *u, const uint8_t *llc, size_t len) {
+static void on_msdu(void *u, bmi_view msdu) {
     rx_ctx *c = u;
-    size_t plen; uint16_t sport;
-    const uint8_t *p = bmi_ipv4_udp_payload(llc, len, &c->b->cfg, &plen, &sport);
-    if (!p) return;
+    bmi_view d; uint16_t sport;
+    if (!bmi_ipv4_udp_payload(msdu, &c->b->cfg, &d, &sport)) return;
     switch (c->b->state) {
     case BMI_TX_RUNNING: case BMI_TX_FIN: case BMI_TX_DONE:
-        bmi_tx_handle_udp(c->b, p, plen, sport); break;
+        bmi_tx_handle_udp(c->b, d.p, d.avail, sport); break;   /* server report: 128 bytes */
     case BMI_RX_WAITING: case BMI_RX_RUNNING: case BMI_RX_DONE:
-        handle_udp(c, p, plen, sport); break;
+        handle_udp(c, d, sport); break;
     default: break;
     }
 }
@@ -117,4 +117,10 @@ static void on_msdu(void *u, const uint8_t *llc, size_t len) {
 void bmi_rx_input(bmi *b, const uint8_t *f, size_t len) {
     rx_ctx c = { .b = b };
     bmi_80211_for_each_msdu(f, len, b->cfg.rx_skip_after_hdr, b->cfg.rx_trim_tail, on_msdu, &c);
+}
+
+void bmi_rx_input_chain(bmi *b, const uint8_t *const bufs[], unsigned nbufs, size_t len) {
+    rx_ctx c = { .b = b };
+    bmi_80211_for_each_msdu_chain(bufs, nbufs, b->cfg.rx_buf_size, len, b->cfg.rx_skip_after_hdr,
+                                  b->cfg.rx_trim_tail, on_msdu, &c);
 }

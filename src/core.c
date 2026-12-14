@@ -18,6 +18,7 @@ void bmi_cfg_defaults(bmi_cfg *c) {
     c->batch = 7;
     c->pool_count = 14;
     c->compact_pool = true;
+    c->rx_buf_size = 512;
 }
 
 static bool cfg_valid(const bmi_cfg *c) {

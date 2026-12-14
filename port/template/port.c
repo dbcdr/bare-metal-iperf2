@@ -5,7 +5,7 @@
 /* Skeleton port for a real target. Replace every "PORT:" item with the platform's WiFi API.
  * Contract (see README):
  *   - every bmi_* call is made from the single main loop, never from an interrupt;
- *   - tx() may be called from inside bmi_rx_input();
+ *   - tx() may be called from inside bmi_rx_input_chain();
  *   - tx() returns how many buffers it accepted, counted from the first (0 = busy);
  *   - when the HW no longer needs an accepted buffer, call bmi_tx_done() for it
  *     (right away if the driver copies the data). */
@@ -38,9 +38,12 @@ static int port_tx(void *ctx, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
     return (int)n;
 }
 
-/* PORT: call from the main loop for every received 802.11 frame (decrypted, FCS removed). */
-void port_on_rx_frame(const uint8_t *frame, size_t len) {
-    bmi_rx_input(&g_bmi, frame, len);
+/* PORT: call from the main loop for every received 802.11 frame (decrypted, FCS removed),
+ * stored by the HW in a chain of cfg.rx_buf_size-byte buffers (default 512). The buffers can
+ * be returned to the HW as soon as this returns. If the frame is contiguous instead, use
+ * bmi_rx_input(&g_bmi, frame, len). */
+void port_on_rx_frame(const uint8_t *const bufs[], unsigned nbufs, size_t len) {
+    bmi_rx_input_chain(&g_bmi, bufs, nbufs, len);
 }
 
 int port_iperf_run(bool tx_mode) {

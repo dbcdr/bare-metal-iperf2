@@ -49,6 +49,7 @@ typedef struct bmi_cfg {
     void   (*on_interval)(void *ctx, const bmi_stats *interval);
     uint16_t rx_skip_after_hdr;        /* bytes after the 802.11 header (crypto header), default 0 */
     uint16_t rx_trim_tail;             /* bytes to drop at frame end (MIC), default 0 */
+    uint16_t rx_buf_size;              /* bmi_rx_input_chain buffer size, default 512 */
 } bmi_cfg;
 
 typedef enum { BMI_IDLE, BMI_TX_RUNNING, BMI_TX_FIN, BMI_TX_DONE,
@@ -107,5 +108,9 @@ void      bmi_tx_poll(bmi *b);
 void      bmi_tx_done(bmi *b, bmi_txbuf *buf);
 bmi_err   bmi_rx_start(bmi *b);
 void      bmi_rx_input(bmi *b, const uint8_t *frame, size_t len);
+/* Same, for a frame the HW stored in a chain of cfg.rx_buf_size-byte buffers: frame byte i is
+ * at bufs[i / rx_buf_size][i % rx_buf_size]; len is the frame length. Nothing is kept after
+ * the call returns. Ignored if len does not fit in nbufs buffers. */
+void      bmi_rx_input_chain(bmi *b, const uint8_t *const bufs[], unsigned nbufs, size_t len);
 bmi_state bmi_get_state(const bmi *b);
 void      bmi_get_result(const bmi *b, bmi_result *out);

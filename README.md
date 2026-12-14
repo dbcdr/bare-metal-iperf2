@@ -39,7 +39,7 @@ You provide a `bmi_platform`:
 Rules:
 
 - Call every `bmi_*` function from the single main loop, never from an interrupt.
-  `tx()` may be called from inside `bmi_rx_input()`.
+  `tx()` may be called from inside `bmi_rx_input()` / `bmi_rx_input_chain()`.
 - When the hardware no longer needs an accepted buffer, call `bmi_tx_done(b, buf)`.
   If your driver copies the data, call it right away.
 - In MSDU mode (`amsdu == false`), each buffer is one MSDU starting at LLC/SNAP
@@ -50,8 +50,15 @@ Rules:
   subframe is unpadded unless `amsdu_pad_last` is set. The hardware adds the
   802.11 header.
 - Pass every received 802.11 frame, decrypted and without FCS, to
-  `bmi_rx_input()`. If your hardware leaves a CCMP/GCMP header or MIC in the
-  frame, set `rx_skip_after_hdr` and `rx_trim_tail`.
+  `bmi_rx_input(b, frame, len)`, or, if the hardware stores it in a chain of
+  equal-size buffers, to `bmi_rx_input_chain(b, bufs, nbufs, len)` with
+  `rx_buf_size` set to the buffer size (frame byte *i* is at
+  `bufs[i / rx_buf_size][i % rx_buf_size]`; an A-MSDU is one chain). The chain is
+  read in place; only headers that cross a buffer boundary are copied (at most
+  256 bytes per MSDU, to the stack). The library keeps no pointer into the
+  buffers, so they can go back to the hardware when the call returns. If your
+  hardware leaves a CCMP/GCMP header or MIC in the frame, set
+  `rx_skip_after_hdr` and `rx_trim_tail`.
 
 ## Configuration (`bmi_cfg`, start from `bmi_cfg_defaults`)
 
@@ -68,6 +75,7 @@ Rules:
 | `compact_pool` | true | overlap TX buffers to save RAM (see below) |
 | `interval_ms`, `on_interval` | 0 | optional per-interval stats callback |
 | `rx_skip_after_hdr`, `rx_trim_tail` | 0 | leftover crypto header / MIC bytes |
+| `rx_buf_size` | 512 | buffer size for `bmi_rx_input_chain()` |
 
 `bmi_pool_bytes(&cfg)` gives the size of the pool memory you pass to `bmi_init()`.
 
@@ -98,7 +106,7 @@ static _Alignas(8) uint8_t pool[64 * 1024];
 bmi_init(&b, &plat, &cfg, pool, sizeof pool);
 bmi_tx_start(&b);                       /* or bmi_rx_start(&b) */
 while (bmi_get_state(&b) != BMI_TX_DONE) {
-    /* driver: bmi_rx_input() for RX frames, bmi_tx_done() for completions */
+    /* driver: bmi_rx_input[_chain]() for RX frames, bmi_tx_done() for completions */
     bmi_tx_poll(&b);
 }
 bmi_result r; bmi_get_result(&b, &r);  /* r.local; r.peer when r.peer_valid */

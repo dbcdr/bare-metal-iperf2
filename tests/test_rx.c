@@ -15,6 +15,7 @@ static _Alignas(8) uint8_t pool[256 * 1024];
 static bmi_cfg C;
 static uint16_t client_sport = 40000;
 static bool seq64 = true;
+static uint16_t client_plen = 200;
 
 static void setup(bool amsdu) {
     bmi_cfg_defaults(&C);
@@ -24,7 +25,7 @@ static void setup(bool amsdu) {
     bmi_platform p; fake_plat_init(&fp, &p, &b);
     CHECK_EQ(bmi_init(&b, &p, &C, pool, sizeof pool), BMI_OK);
     CHECK_EQ(bmi_rx_start(&b), BMI_OK);
-    client_sport = 40000; seq64 = true;
+    client_sport = 40000; seq64 = true; client_plen = 200;
 }
 
 /* Client-side cfg: the PC sending to us. */
@@ -32,7 +33,7 @@ static bmi_cfg client_cfg(void) {
     bmi_cfg r = C;
     r.own_ip = C.peer_ip; r.peer_ip = C.own_ip; r.own_port = client_sport; r.peer_port = C.own_port;
     memcpy(r.own_mac, C.peer_mac, 6); memcpy(r.peer_mac, C.own_mac, 6);
-    r.payload_len = 200;
+    r.payload_len = client_plen;
     return r;
 }
 
@@ -115,6 +116,35 @@ static void test_amsdu_rx(void) {
     send_ids((int64_t[]){-22}, 1);
     bmi_result r; bmi_get_result(&b, &r);
     CHECK_EQ(r.local.datagrams, 21); CHECK_EQ(r.local.lost, 0); CHECK_EQ(r.local.out_of_order, 0);
+}
+
+/* Feeds a frame to the library as a chain of 512-byte buffers. */
+static void rx_chain(const uint8_t *f, size_t n) {
+    static uint8_t bufs[32][512]; const uint8_t *ptrs[32]; unsigned nb = 0;
+    for (size_t o = 0; o < n; o += 512, nb++) {
+        memset(bufs[nb], 0xEE, 512);
+        memcpy(bufs[nb], f + o, n - o < 512 ? n - o : 512);
+        ptrs[nb] = bufs[nb];
+    }
+    bmi_rx_input_chain(&b, ptrs, nb, n);
+}
+
+static void test_chain_session(void) {
+    setup(false);
+    CHECK_EQ(C.rx_buf_size, 512);
+    client_plen = 1470;
+    static uint8_t f[2304 * 7];
+    int64_t id = 1;
+    for (int j = 0; j < 3; j++) {                                    /* 3 A-MSDUs of 7 x 1470 */
+        int64_t ids[7]; for (int i = 0; i < 7; i++) ids[i] = id++;
+        fp.now += 1000; rx_chain(f, mk_rx(f, ids, 7, true));
+    }
+    fp.now += 100; rx_chain(f, mk_rx(f, (int64_t[]){-22}, 1, false));
+    bmi_result r; bmi_get_result(&b, &r);
+    CHECK_EQ(bmi_get_state(&b), BMI_RX_DONE);
+    CHECK_EQ(r.local.datagrams, 21); CHECK_EQ(r.local.bytes, 21 * 1470);
+    CHECK_EQ(r.local.lost, 0); CHECK_EQ(r.local.out_of_order, 0);
+    CHECK_EQ(fp.nframes, 1);                                          /* server report sent */
 }
 
 static void test_repeat_fin_resends_same_report(void) {
@@ -242,6 +272,6 @@ int main(void) {
     RUN(test_session_starts_on_first_positive); RUN(test_loss_reported); RUN(test_report_amsdu_mode);
     RUN(test_amsdu_rx); RUN(test_repeat_fin_resends_same_report); RUN(test_report_skipped_while_ctrl_busy);
     RUN(test_other_sport_ignored_during_session); RUN(test_second_session_resets); RUN(test_noise_ignored);
-    RUN(test_32bit_client_ids); RUN(test_skip_trim_cfg);
+    RUN(test_32bit_client_ids); RUN(test_skip_trim_cfg); RUN(test_chain_session);
     TEST_MAIN_END("test_rx");
 }
