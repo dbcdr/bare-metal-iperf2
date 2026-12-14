@@ -6,7 +6,7 @@
  * would do (prepend an 802.11 QoS Data header, ToDS, station -> AP) and writes the
  * resulting frames to a pcap file (LINKTYPE_IEEE802_11 = 105, no FCS, no radiotap).
  *
- *   bmi-pcap [--amsdu] [--frames N] [--len BYTES] [--batch N] OUT.pcap
+ *   bmi-pcap [--amsdu] [--no-compact] [--frames N] [--len BYTES] [--batch N] OUT.pcap
  *
  * Without --amsdu every buffer becomes one frame (payload starts at LLC/SNAP).
  * With --amsdu every tx() call (up to batch buffers) becomes one A-MSDU frame. */
@@ -98,7 +98,7 @@ static int hw_tx(void *ctx, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: bmi-pcap [--amsdu] [--frames N] [--len BYTES] [--batch N] OUT.pcap\n");
+    fprintf(stderr, "usage: bmi-pcap [--amsdu] [--no-compact] [--frames N] [--len BYTES] [--batch N] OUT.pcap\n");
     exit(2);
 }
 
@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
     cfg.peer_ip = 0xC0A84D01;            /* 192.168.77.1 */
     unsigned frames = 8;
     static const struct option opts[] = {
-        {"amsdu", 0, 0, 'a'}, {"frames", 1, 0, 'n'}, {"len", 1, 0, 'l'}, {"batch", 1, 0, 'b'}, {0, 0, 0, 0}};
+        {"amsdu", 0, 0, 'a'}, {"frames", 1, 0, 'n'}, {"len", 1, 0, 'l'}, {"batch", 1, 0, 'b'}, {"no-compact", 0, 0, 'c'}, {0, 0, 0, 0}};
     int c;
     while ((c = getopt_long(argc, argv, "", opts, NULL)) != -1) {
         char *e;
@@ -121,6 +121,7 @@ int main(int argc, char **argv) {
         if (optarg) { v = strtoul(optarg, &e, 10); if (*e || e == optarg) usage(); }
         switch (c) {
         case 'a': cfg.amsdu = true; break;
+        case 'c': cfg.compact_pool = false; break;
         case 'n': if (v < 1 || v > 100000) usage(); frames = (unsigned)v; break;
         case 'l': if (v > UINT16_MAX) usage(); cfg.payload_len = (uint16_t)v; break;
         case 'b': if (v > 7) usage(); cfg.batch = (uint8_t)v; break;

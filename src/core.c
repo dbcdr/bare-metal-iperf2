@@ -17,6 +17,7 @@ void bmi_cfg_defaults(bmi_cfg *c) {
     c->duration_ms = 10000;
     c->batch = 7;
     c->pool_count = 14;
+    c->compact_pool = true;
 }
 
 static bool cfg_valid(const bmi_cfg *c) {
@@ -31,10 +32,23 @@ static size_t slot_bytes(const bmi_cfg *c) {
     return ROUND_UP(BMI_SUBFRAME_HDR + BMI_L3L4_HDRS + pl + 3, 4);
 }
 
+/* Distance between data slots. A compact pool overlaps the slots: each one owns only the
+ * bytes the peer reads (L2-L4 headers + the 76-byte iperf2 header); the rest of its payload
+ * is the following slots' bytes, and the last slot's tail. */
+static size_t slot_stride(const bmi_cfg *c) {
+    if (!c->compact_pool) return slot_bytes(c);
+    return ROUND_UP((c->amsdu ? BMI_SUBFRAME_HDR : 0) + BMI_L3L4_HDRS + BMI_CLIENT_HDR_LEN, 4);
+}
+
+/* Data slots, then the control slot (always full size). */
+static size_t slots_bytes(const bmi_cfg *c) {
+    return ((size_t)c->pool_count - 1) * slot_stride(c) + 2 * slot_bytes(c);
+}
+
 size_t bmi_pool_bytes(const bmi_cfg *c) {
     if (!cfg_valid(c)) return 0;
     size_t n = (size_t)c->pool_count + 1;
-    size_t sz = n * slot_bytes(c);
+    size_t sz = slots_bytes(c);
     sz = ROUND_UP(sz, 8) + n * sizeof(bmi_txbuf);
     sz = ROUND_UP(sz, 8) + (size_t)c->pool_count * sizeof(uint16_t);
     sz += n;                                    /* in_hw flags */
@@ -53,8 +67,8 @@ bmi_err bmi_init(bmi *b, const bmi_platform *p, const bmi_cfg *cfg, void *pool_m
 
     uint8_t *data = (uint8_t *)pool_mem + ((8 - (uintptr_t)pool_mem % 8) % 8);  /* 8-aligned */
     size_t n = (size_t)cfg->pool_count + 1;
-    size_t sl = slot_bytes(cfg);
-    size_t off = ROUND_UP(n * sl, 8);
+    size_t sl = slot_bytes(cfg), stride = slot_stride(cfg);
+    size_t off = ROUND_UP(slots_bytes(cfg), 8);
     b->bufs = (bmi_txbuf *)(data + off);
     off = ROUND_UP(off + n * sizeof(bmi_txbuf), 8);
     b->free_stack = (uint16_t *)(data + off);
@@ -63,7 +77,8 @@ bmi_err bmi_init(bmi *b, const bmi_platform *p, const bmi_cfg *cfg, void *pool_m
     memset(b->in_hw, 0, n);
     b->slot_len = (uint16_t)sl;
     for (size_t i = 0; i < n; i++) {
-        b->bufs[i].data = data + i * sl;
+        /* the control slot (i = pool_count) follows the last data slot's full frame */
+        b->bufs[i].data = i < cfg->pool_count ? data + i * stride : data + (i - 1) * stride + sl;
         b->bufs[i].len = 0;
         b->bufs[i].index = (uint16_t)i;
     }

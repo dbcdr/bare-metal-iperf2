@@ -51,6 +51,8 @@ rx_case() { # name, extra bmi args
 
 tx_case tx-msdu
 tx_case tx-amsdu --amsdu --batch 7
+tx_case tx-msdu-full --no-compact
+tx_case tx-amsdu-full --amsdu --batch 7 --no-compact
 rx_case rx-msdu
 rx_case rx-amsdu --rx-amsdu
 echo "$pass/$((pass+fail)) interop cases passed"

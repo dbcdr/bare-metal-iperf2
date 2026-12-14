@@ -82,18 +82,25 @@ static void test_timestamp_once_per_batch(void) {
     }
 }
 
-static void test_only_seq_ts_change(void) {
-    setup(base_cfg());
+/* Compares all frames to frame 0 over the first `upto` bytes: only seqno/timestamp may differ. */
+static void check_only_seq_ts_change(bool compact, size_t upto) {
+    bmi_cfg c = base_cfg(); c.compact_pool = compact;
+    setup(c);
     bmi_tx_poll(&b);                 /* ids 1..14, slots reused after auto release */
     fp.now += 1000; bmi_tx_poll(&b);
     CHECK(fp.nframes >= 28);
-    /* find a later frame that went out from the same slot as frame 0: compare all frames to frame 0 */
+    if (!upto) upto = fp.frame_len[0];
     unsigned diff_outside = 0;
     for (unsigned j = 1; j < 28; j++)
-        for (size_t k = 0; k < fp.frame_len[0]; k++)
+        for (size_t k = 0; k < upto; k++)
             if (fp.frames[j][k] != fp.frames[0][k] && (k < 36 || k >= 52)) diff_outside++;
     CHECK_EQ(diff_outside, 0);
 }
+
+static void test_only_seq_ts_change(void) { check_only_seq_ts_change(false, 0); }
+
+/* Compact pool: a slot owns its first 112 bytes; the rest is other slots' bytes. */
+static void test_only_seq_ts_change_compact(void) { check_only_seq_ts_change(true, 36 + 76); }
 
 static void test_busy_resubmits_same(void) {
     setup(base_cfg());
@@ -117,6 +124,47 @@ static void test_no_release_stalls(void) {
     bmi_tx_poll(&b);
     CHECK_EQ(fp.nframes, 21);
     CHECK_EQ(fake_frame_iperf_id(&fp, 20, false), 21);
+}
+
+/* Frames from a compact pool must match a normal pool's frames byte for byte up to the end
+ * of the iperf2 header (what the server reads), with the same length. */
+static uint8_t ref[64][2304];
+static size_t  ref_len[64];
+
+static void check_compact_matches(bmi_cfg c) {
+    const size_t hdr = (c.amsdu ? 14u : 0u) + 36 + 76;
+    for (int pass = 0; pass < 2; pass++) {
+        c.compact_pool = pass == 1;
+        setup(c);
+        for (int i = 0; i < 6; i++) { bmi_tx_poll(&b); fp.now += 100; }
+        CHECK(fp.nframes >= 64);
+        for (unsigned i = 0; i < 64; i++) {
+            if (pass == 0) { memcpy(ref[i], fp.frames[i], fp.frame_len[i]); ref_len[i] = fp.frame_len[i]; continue; }
+            CHECK_EQ(fp.frame_len[i], ref_len[i]);
+            CHECK_MEM(fp.frames[i], ref[i], hdr);
+        }
+    }
+}
+
+static void test_compact_matches_normal_msdu(void) { check_compact_matches(base_cfg()); }
+
+static void test_compact_matches_normal_amsdu(void) {
+    bmi_cfg c = base_cfg(); c.amsdu = true;
+    check_compact_matches(c);
+}
+
+/* While a buffer is in the HW, reusing other (overlapping) slots must not touch its headers. */
+static void test_compact_inflight_headers_intact(void) {
+    bmi_cfg c = base_cfg(); c.compact_pool = true;
+    setup(c);
+    fp.auto_release = false;
+    bmi_tx_poll(&b);
+    CHECK_EQ(fp.nframes, 14);
+    for (unsigned i = 0; i < 14; i += 2) bmi_tx_done(&b, fp.outstanding[i]);   /* free every other slot */
+    fp.now += 100; bmi_tx_poll(&b);
+    CHECK_EQ(fp.nframes, 21);
+    for (unsigned i = 1; i < 14; i += 2)                                         /* still in HW */
+        CHECK_MEM(fp.outstanding[i]->data, fp.frames[i], 36 + 76);
 }
 
 static void enter_fin(void) {
@@ -258,9 +306,11 @@ int main(void) {
     RUN(test_restart_refused_while_in_hw); RUN(test_bad_release_ignored);
     RUN(test_release_of_held_ignored); RUN(test_fin_gives_up_when_ctrl_stuck);
     RUN(test_ids_consecutive_msdu); RUN(test_amsdu_batches); RUN(test_amsdu_last_unpadded);
-    RUN(test_timestamp_once_per_batch); RUN(test_only_seq_ts_change); RUN(test_busy_resubmits_same);
+    RUN(test_timestamp_once_per_batch); RUN(test_only_seq_ts_change); RUN(test_only_seq_ts_change_compact); RUN(test_busy_resubmits_same);
     RUN(test_no_release_stalls); RUN(test_fin_after_duration); RUN(test_fin_retries_and_gives_up);
     RUN(test_fin_held_batch_not_counted); RUN(test_report_completes); RUN(test_report_wrong_port_ignored);
     RUN(test_interval_callback); RUN(test_start_requires_idle);
+    RUN(test_compact_matches_normal_msdu); RUN(test_compact_matches_normal_amsdu);
+    RUN(test_compact_inflight_headers_intact);
     TEST_MAIN_END("test_tx");
 }

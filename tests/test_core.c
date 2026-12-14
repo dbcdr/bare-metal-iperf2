@@ -21,7 +21,7 @@ static void test_defaults(void) {
     CHECK_EQ(c.own_port, 5001); CHECK_EQ(c.peer_port, 5001);
     CHECK_EQ(c.payload_len, 1470); CHECK_EQ(c.duration_ms, 10000);
     CHECK_EQ(c.batch, 7); CHECK_EQ(c.pool_count, 14);
-    CHECK(!c.amsdu); CHECK(!c.amsdu_pad_last);
+    CHECK(!c.amsdu); CHECK(!c.amsdu_pad_last); CHECK(c.compact_pool);
     CHECK_EQ(c.rx_skip_after_hdr, 0); CHECK_EQ(c.rx_trim_tail, 0);
 }
 
@@ -53,6 +53,30 @@ static void test_rejects_small_pool(void) {
     c.batch = 0; CHECK_EQ(bmi_pool_bytes(&c), 0);
 }
 
+static void test_compact_pool_size(void) {
+    bmi_cfg c; bmi_cfg_defaults(&c);
+    c.compact_pool = false;
+    size_t full = bmi_pool_bytes(&c);
+    c.compact_pool = true;
+    size_t need = bmi_pool_bytes(&c);
+    CHECK(need > 0);
+    CHECK(need * 4 < full);                 /* 14 x 1470: ~4.5 KB instead of ~23 KB */
+    CHECK_EQ(bmi_init(&b, &plat, &c, pool, need - 1), BMI_ENOMEM);
+    CHECK_EQ(bmi_init(&b, &plat, &c, pool, need), BMI_OK);
+}
+
+static void test_compact_pool_stride(void) {
+    bmi_cfg c; bmi_cfg_defaults(&c); c.compact_pool = true;
+    CHECK_EQ(init_with(&c), BMI_OK);
+    CHECK_EQ(b.bufs[1].data - b.bufs[0].data, 112);           /* LLC+IPv4+UDP 36 + iperf hdr 76 */
+    CHECK_EQ(b.bufs[13].data - b.bufs[12].data, 112);
+    c.amsdu = true;
+    CHECK_EQ(init_with(&c), BMI_OK);
+    CHECK_EQ(b.bufs[1].data - b.bufs[0].data, 128);           /* + subframe hdr 14 = 126, 4-aligned */
+    /* control slot does not overlap the last data slot's full frame */
+    CHECK(b.bufs[14].data >= b.bufs[13].data + 14 + 36 + 1470);
+}
+
 static void test_rejects_null_hooks(void) {
     bmi_cfg c; bmi_cfg_defaults(&c);
     bmi_platform p = plat; p.tx = 0;
@@ -71,5 +95,6 @@ int main(void) {
     RUN(test_defaults); RUN(test_rejects_bad_batch); RUN(test_rejects_small_payload);
     RUN(test_rejects_big_payload); RUN(test_rejects_small_pool); RUN(test_rejects_null_hooks);
     RUN(test_state_idle_after_init);
+    RUN(test_compact_pool_size); RUN(test_compact_pool_stride);
     TEST_MAIN_END("test_core");
 }

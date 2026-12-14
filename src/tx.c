@@ -24,6 +24,8 @@ static void build_slot(bmi *b, bmi_txbuf *t) {
 bmi_err bmi_tx_start(bmi *b) {
     if (b->state != BMI_IDLE && b->state != BMI_TX_DONE && b->state != BMI_RX_DONE) return BMI_ESTATE;
     if (b->in_hw_n) return BMI_ESTATE;      /* HW still owns buffers from the previous test */
+    /* Ascending order matters for a compact pool: building slot i zero-fills the bytes of the
+     * slots after it, which are then rebuilt. */
     for (size_t i = 0; i <= b->cfg.pool_count; i++) build_slot(b, &b->bufs[i]);
     b->free_top = 0;
     for (uint16_t i = 0; i < b->cfg.pool_count; i++) b->free_stack[b->free_top++] = i;

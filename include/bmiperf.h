@@ -44,6 +44,7 @@ typedef struct bmi_cfg {
     uint8_t  batch;                    /* datagrams per tx() call, 1..7, default 7 */
     bool     amsdu_pad_last;           /* pad the last subframe too, default false */
     uint16_t pool_count;               /* >= batch, default 2*batch */
+    bool     compact_pool;             /* overlap TX buffers to save RAM, default true (see README) */
     uint32_t interval_ms;              /* 0 = no interval callback */
     void   (*on_interval)(void *ctx, const bmi_stats *interval);
     uint16_t rx_skip_after_hdr;        /* bytes after the 802.11 header (crypto header), default 0 */

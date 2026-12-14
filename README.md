@@ -65,10 +65,29 @@ Rules:
 | `batch` | 7 | datagrams per `tx()` call, 1..7 |
 | `amsdu_pad_last` | false | pad the last A-MSDU subframe too |
 | `pool_count` | 14 | TX buffers (≥ batch); raise it if the HW holds buffers long |
+| `compact_pool` | true | overlap TX buffers to save RAM (see below) |
 | `interval_ms`, `on_interval` | 0 | optional per-interval stats callback |
 | `rx_skip_after_hdr`, `rx_trim_tail` | 0 | leftover crypto header / MIC bytes |
 
 `bmi_pool_bytes(&cfg)` gives the size of the pool memory you pass to `bmi_init()`.
+
+## Compact TX pool (`compact_pool`)
+
+A stock iperf2 server reads only the first 76 bytes of the UDP payload (sequence number,
+timestamp and the client header); the rest is filler. With `compact_pool` the TX buffers
+overlap: buffer *i* starts `stride` bytes after buffer *i-1* and owns only its headers
+(LLC/SNAP + IPv4 + UDP + 76-byte iperf2 header = 112 bytes, 128 with the A-MSDU subframe
+header). Its payload tail is the following buffers' headers, and the last buffer's
+zero-filled tail. Every buffer still has the full length; only the RAM shrinks
+(14 x 1470-byte buffers: ~4.5 KB instead of ~23 KB). The control buffer (FIN, server
+report) stays separate.
+
+Requirements: the HW must only read TX buffers (never write them), and the payload of a
+queued buffer may change while it waits (other buffers get new sequence numbers). That is
+harmless for iperf2 (UDP checksum 0, the IPv4 checksum covers only the IP header), but if
+the HW reads a buffer twice with link encryption on (once for the MIC, once to send), the
+MIC can mismatch and the peer drops the frame. Turn it off if the HW may read a buffer
+more than once.
 
 ## Usage
 

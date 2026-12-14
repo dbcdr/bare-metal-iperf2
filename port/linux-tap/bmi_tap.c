@@ -171,7 +171,7 @@ static void on_interval(void *c, const bmi_stats *s) { (void)c; print_stats("INT
     fprintf(stderr,
         "usage: bmi-tap --dev IF --own-ip A --own-mac M --peer-ip A --peer-mac M --mode tx|rx\n"
         "               [--amsdu] [--batch N] [--len BYTES] [--time SEC] [--port P] [--interval SEC]\n"
-        "               [--rx-amsdu] [--pool N]\n");
+        "               [--rx-amsdu] [--pool N] [--no-compact]\n");
     exit(2);
 }
 
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
         {"dev", 1, 0, 'd'}, {"own-ip", 1, 0, 'i'}, {"own-mac", 1, 0, 'm'}, {"peer-ip", 1, 0, 'I'},
         {"peer-mac", 1, 0, 'M'}, {"mode", 1, 0, 'o'}, {"amsdu", 0, 0, 'a'}, {"batch", 1, 0, 'b'},
         {"len", 1, 0, 'l'}, {"time", 1, 0, 't'}, {"port", 1, 0, 'p'}, {"interval", 1, 0, 'v'},
-        {"rx-amsdu", 0, 0, 'r'}, {"pool", 1, 0, 'P'}, {0, 0, 0, 0}};
+        {"rx-amsdu", 0, 0, 'r'}, {"pool", 1, 0, 'P'}, {"no-compact", 0, 0, 'c'}, {0, 0, 0, 0}};
     int c;
     while ((c = getopt_long(argc, argv, "", opts, NULL)) != -1) {
         switch (c) {
@@ -206,6 +206,7 @@ int main(int argc, char **argv) {
         case 'p': cfg.own_port = cfg.peer_port = (uint16_t)num_arg(optarg, UINT16_MAX); break;
         case 'v': interval = (unsigned)num_arg(optarg, UINT32_MAX / 1000); break;
         case 'r': t.rx_amsdu = true; break;
+        case 'c': cfg.compact_pool = false; break;
         case 'P': pool_n = (int)num_arg(optarg, UINT16_MAX); break;
         default: usage();
         }
