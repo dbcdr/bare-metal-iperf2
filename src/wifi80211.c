@@ -52,7 +52,7 @@ static const uint8_t llc_snap_ipv4[BMI_LLC_LEN] = {0xAA, 0xAA, 0x03, 0x00, 0x00,
 const uint8_t *bmi_ipv4_udp_payload(const uint8_t *p, size_t len, const bmi_cfg *c,
                                     size_t *plen, uint16_t *sport) {
     if (len < BMI_LLC_LEN + BMI_IPV4_LEN + BMI_UDP_LEN) return NULL;
-    if (memcmp(p, llc_snap_ipv4, BMI_LLC_LEN)) return NULL;
+    if (memcmp(p, llc_snap_ipv4, BMI_LLC_LEN) != 0) return NULL;
     const uint8_t *ip = p + BMI_LLC_LEN;
     size_t avail = len - BMI_LLC_LEN;
     if ((ip[0] >> 4) != 4) return NULL;

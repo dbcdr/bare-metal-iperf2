@@ -19,7 +19,7 @@ typedef void (*bmi_msdu_fn)(void *u, const uint8_t *llc, size_t len);
 int bmi_80211_for_each_msdu(const uint8_t *f, size_t len, uint16_t skip, uint16_t trim,
                             bmi_msdu_fn fn, void *u);
 
-/* Validates LLC/SNAP IPv4 + UDP addressed from cfg->peer_ip to cfg->own_ip:own_port.
+/* Validates LLC/SNAP IPv4 + UDP addressed from c->peer_ip to c->own_ip:own_port.
  * Returns the UDP payload, its length in *plen and the UDP source port in *sport; NULL if not ours. */
-const uint8_t *bmi_ipv4_udp_payload(const uint8_t *llc, size_t len, const bmi_cfg *cfg,
+const uint8_t *bmi_ipv4_udp_payload(const uint8_t *p, size_t len, const bmi_cfg *c,
                                     size_t *plen, uint16_t *sport);

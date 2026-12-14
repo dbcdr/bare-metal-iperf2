@@ -6,7 +6,7 @@
 #pragma once
 #include "bmiperf.h"
 
-#define BMI_FIN_RETRY_US   10000u   /* iperf2 Client.cpp RETRYTIMER */
+#define BMI_FIN_RETRY_US   10000ull   /* iperf2 Client.cpp RETRYTIMER */
 #define BMI_FIN_RETRY_MAX  200u     /* iperf2 RETRYCOUNT: 2 s worth of retries */
 
 static inline bmi_txbuf *bmi_ctrl_buf(bmi *b) { return &b->bufs[b->cfg.pool_count]; }

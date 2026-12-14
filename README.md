@@ -19,7 +19,10 @@ License: Apache-2.0 (see `LICENSE`).
 make            # build/libbmiperf.a  (C23; gcc 13 falls back to -std=c2x)
 make test       # host unit tests with ASan/UBSan
 make template   # compile-check of port/template/port.c
+make tidy       # clang-tidy (config in .clang-tidy); e.g. make tidy TIDY=clang-tidy-20
 ```
+
+Also builds warning-free with clang (`make CC=clang-20 test`).
 
 ## Platform contract
 

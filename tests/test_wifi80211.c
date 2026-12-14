@@ -83,7 +83,7 @@ static void test_amsdu_truncated_subframe(void) {
 
 static void test_skip_and_trim(void) {
     uint8_t body[200] = {0}, f[300];
-    memcpy(body + 8, "\xAA\xAA\x03", 3);
+    body[8] = 0xAA; body[9] = 0xAA; body[10] = 0x03;
     size_t n = mk_frame(f, 0x88, 0x42, false, body, 116);  /* Protected bit set, 8 hdr + 100 + 8 mic */
     got_t g = {0};
     CHECK_EQ(bmi_80211_for_each_msdu(f, n, 8, 8, collect, &g), 1);

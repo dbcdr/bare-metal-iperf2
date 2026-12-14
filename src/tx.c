@@ -113,7 +113,7 @@ void bmi_tx_poll(bmi *b) {
             budget = (unsigned)k >= budget ? 0 : budget - (unsigned)k;
         }
         if ((unsigned)k < n) {
-            memmove(b->held, b->held + k, (n - (unsigned)k) * sizeof b->held[0]);
+            memmove((void *)b->held, (const void *)(b->held + k), (n - (unsigned)k) * sizeof b->held[0]);
             b->held_n = n - (unsigned)k;
             return;
         }

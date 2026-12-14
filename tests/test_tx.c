@@ -58,7 +58,7 @@ static void test_amsdu_batches(void) {
     for (unsigned i = 0; i < 14; i++) {
         CHECK(fp.frame_amsdu[i]);
         CHECK_EQ(fake_frame_iperf_id(&fp, i, true), i + 1);
-        CHECK_EQ(fp.frame_len[i], (i % 7 == 6) ? 1520 : 1520);  /* 1520 already 4-aligned */
+        CHECK_EQ(fp.frame_len[i], 1520);  /* last subframe unpadded, but 1520 is already 4-aligned */
         CHECK_EQ(fp.frame_call[i], i / 7 + 1);
     }
 }

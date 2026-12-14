@@ -1,0 +1,25 @@
+# clang-tidy configuration (run with: make tidy)
+#
+# Disabled checks:
+#   DeprecatedOrUnsafeBufferHandling - wants Annex K memcpy_s etc.; not available on bare metal
+#   easily-swappable-parameters      - too noisy for (buf, len) style C APIs
+#   include-cleaner                  - does not understand the shared internal headers
+#   cert-err33-c                     - unchecked printf/fprintf results in tests and the host shim
+Checks: >
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  -cert-err33-c,
+  misc-*,
+  -misc-include-cleaner,
+  performance-*,
+  portability-*,
+  readability-inconsistent-declaration-parameter-name,
+  readability-misleading-indentation,
+  readability-redundant-declaration,
+  readability-duplicate-include
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(include|src|tests)/.*\.h$'

@@ -10,18 +10,18 @@
 #include "bytes.h"
 
 /* Writes [A-MSDU subframe hdr if amsdu] + LLC/SNAP + IPv4 + UDP headers for a UDP payload
- * of udp_payload_len bytes, src = own, dst = peer. Returns offset of the UDP payload. */
-size_t   bmi_frame_build_headers(uint8_t *dst, const bmi_cfg *cfg, bool amsdu, uint16_t udp_payload_len);
+ * of plen bytes, src = own, dst = peer. Returns offset of the UDP payload. */
+size_t   bmi_frame_build_headers(uint8_t *d, const bmi_cfg *c, bool amsdu, uint16_t plen);
 
 /* Same, with an explicit UDP destination port (used for the server report). */
-size_t   bmi_frame_build_headers_port(uint8_t *dst, const bmi_cfg *cfg, bool amsdu,
-                                      uint16_t udp_payload_len, uint16_t dport);
+size_t   bmi_frame_build_headers_port(uint8_t *d, const bmi_cfg *c, bool amsdu,
+                                      uint16_t plen, uint16_t dport);
 
 /* RFC 1071 one's-complement checksum over a 20-byte IPv4 header, checksum field as-is. */
 uint16_t bmi_ipv4_checksum(const uint8_t *hdr20);
 
 /* Writes iperf2 client test header (bytes 16..75) and zeroes bytes 76..payload_len-1. */
-void     bmi_frame_write_client_hdr(uint8_t *iperf, const bmi_cfg *cfg);
+void     bmi_frame_write_client_hdr(uint8_t *p, const bmi_cfg *c);
 
 size_t   bmi_frame_amsdu_padded_len(size_t subframe_len);
 

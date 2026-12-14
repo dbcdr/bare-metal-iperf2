@@ -6,7 +6,8 @@
  * can be tested against stock iperf2.
  *   TX: our buffers (LLC/SNAP... or A-MSDU subframes) -> Ethernet frames on the TAP.
  *   RX: Ethernet frames from the TAP -> synthetic 802.11 QoS data (FromDS) frames. */
-#define _GNU_SOURCE
+#define _GNU_SOURCE  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
@@ -114,31 +115,59 @@ static void hw_rx(tap_ctx *t, const uint8_t *eth, size_t len) {
     bmi_rx_input(t->b, f, o + body);
 }
 
+[[noreturn]] static void usage(void);
+
+/* Parses an unsigned number in [0, max] in the given base that must be followed by the
+ * character `end` ('\0' = end of string). Returns a pointer to that character, or NULL. */
+static const char *parse_num(const char *s, int base, unsigned long max, char end, unsigned long *v) {
+    char *e;
+    if (!isxdigit((unsigned char)*s)) return NULL;  /* strtoul would accept sign / whitespace */
+    errno = 0;
+    *v = strtoul(s, &e, base);
+    if (e == s || errno != 0 || *v > max || *e != end) return NULL;
+    return e;
+}
+
+static unsigned long num_arg(const char *s, unsigned long max) {
+    unsigned long v;
+    if (!parse_num(s, 10, max, '\0', &v)) usage();
+    return v;
+}
+
 static int parse_mac(const char *s, uint8_t m[6]) {
-    unsigned v[6];
-    if (sscanf(s, "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return -1;
-    for (int i = 0; i < 6; i++) m[i] = (uint8_t)v[i];
+    for (int i = 0; i < 6; i++) {
+        unsigned long v;
+        s = parse_num(s, 16, 255, i < 5 ? ':' : '\0', &v);
+        if (!s) return -1;
+        m[i] = (uint8_t)v;
+        s++;
+    }
     return 0;
 }
 
 static int parse_ip(const char *s, uint32_t *ip) {
-    unsigned a, b, c, d;
-    if (sscanf(s, "%u.%u.%u.%u", &a, &b, &c, &d) != 4 || a > 255 || b > 255 || c > 255 || d > 255) return -1;
-    *ip = a << 24 | b << 16 | c << 8 | d;
+    *ip = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned long v;
+        s = parse_num(s, 10, 255, i < 3 ? '.' : '\0', &v);
+        if (!s) return -1;
+        *ip = *ip << 8 | (uint32_t)v;
+        s++;
+    }
     return 0;
 }
 
 static void print_stats(const char *tag, const bmi_stats *s) {
-    double secs = s->duration_us / 1e6;
+    double secs = (double)s->duration_us / 1e6;
     printf("%s datagrams=%llu bytes=%llu lost=%llu ooo=%llu jitter_us=%u duration_us=%llu mbps=%.2f\n",
            tag, (unsigned long long)s->datagrams, (unsigned long long)s->bytes,
            (unsigned long long)s->lost, (unsigned long long)s->out_of_order, s->jitter_us,
-           (unsigned long long)s->duration_us, secs > 0 ? s->bytes * 8 / secs / 1e6 : 0.0);
+           (unsigned long long)s->duration_us, secs > 0 ? (double)s->bytes * 8 / secs / 1e6 : 0.0);
 }
 
 static void on_interval(void *c, const bmi_stats *s) { (void)c; print_stats("INTERVAL", s); fflush(stdout); }
 
-static void usage(void) {
+[[noreturn]] static void usage(void) {
     fprintf(stderr,
         "usage: bmi-tap --dev IF --own-ip A --own-mac M --peer-ip A --peer-mac M --mode tx|rx\n"
         "               [--amsdu] [--batch N] [--len BYTES] [--time SEC] [--port P] [--interval SEC]\n"
@@ -171,19 +200,19 @@ int main(int argc, char **argv) {
         case 'M': if (parse_mac(optarg, cfg.peer_mac)) usage(); have[3] = 1; break;
         case 'o': mode = optarg; break;
         case 'a': cfg.amsdu = true; break;
-        case 'b': cfg.batch = (uint8_t)atoi(optarg); break;
-        case 'l': cfg.payload_len = (uint16_t)atoi(optarg); break;
-        case 't': time_s = (unsigned)atoi(optarg); break;
-        case 'p': cfg.own_port = cfg.peer_port = (uint16_t)atoi(optarg); break;
-        case 'v': interval = (unsigned)atoi(optarg); break;
+        case 'b': cfg.batch = (uint8_t)num_arg(optarg, UINT8_MAX); break;
+        case 'l': cfg.payload_len = (uint16_t)num_arg(optarg, UINT16_MAX); break;
+        case 't': time_s = (unsigned)num_arg(optarg, UINT32_MAX / 1000); break;
+        case 'p': cfg.own_port = cfg.peer_port = (uint16_t)num_arg(optarg, UINT16_MAX); break;
+        case 'v': interval = (unsigned)num_arg(optarg, UINT32_MAX / 1000); break;
         case 'r': t.rx_amsdu = true; break;
-        case 'P': pool_n = atoi(optarg); break;
+        case 'P': pool_n = (int)num_arg(optarg, UINT16_MAX); break;
         default: usage();
         }
     }
     if (!dev || !mode || !have[0] || !have[1] || !have[2] || !have[3]) usage();
-    bool tx = !strcmp(mode, "tx");
-    if (!tx && strcmp(mode, "rx")) usage();
+    bool tx = strcmp(mode, "tx") == 0;
+    if (!tx && strcmp(mode, "rx") != 0) usage();
     cfg.duration_ms = time_s * 1000;
     cfg.pool_count = pool_n > 0 ? (uint16_t)pool_n : (uint16_t)(2 * cfg.batch);
     cfg.interval_ms = interval * 1000;

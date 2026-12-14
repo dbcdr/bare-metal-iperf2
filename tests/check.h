@@ -18,7 +18,7 @@ static int check_failures;
             __FILE__, __LINE__, #a, _a, (unsigned long long)_a, #b, _b, (unsigned long long)_b); } } while (0)
 
 #define CHECK_MEM(a, b, n) do { const unsigned char *_a = (const unsigned char *)(a), *_b = (const unsigned char *)(b); \
-    size_t _n = (n); if (memcmp(_a, _b, _n)) { check_failures++; \
+    size_t _n = (n); if (memcmp(_a, _b, _n) != 0) { check_failures++; \
     fprintf(stderr, "%s:%d: CHECK_MEM failed: %s vs %s\n", __FILE__, __LINE__, #a, #b); \
     for (size_t _i = 0; _i < _n; _i++) if (_a[_i] != _b[_i]) \
         fprintf(stderr, "  [%zu] %02x != %02x\n", _i, _a[_i], _b[_i]); } } while (0)

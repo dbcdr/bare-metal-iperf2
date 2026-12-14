@@ -10,7 +10,7 @@ OBJS    := $(patsubst src/%.c,build/obj/%.o,$(SRCS))
 TESTS   := $(patsubst tests/%.c,build/tests/%,$(wildcard tests/test_*.c))
 TESTSUP := $(filter-out tests/test_%.c,$(wildcard tests/*.c))
 
-.PHONY: all test tap template clean
+.PHONY: all test tap template tidy clean
 
 all: build/libbmiperf.a
 
@@ -37,6 +37,12 @@ build/bmi-tap: port/linux-tap/bmi_tap.c build/libbmiperf.a
 template: port/template/port.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o build/port_template.o
+
+TIDY    ?= clang-tidy
+TIDYSRC := $(SRCS) port/linux-tap/bmi_tap.c port/template/port.c $(wildcard tests/*.c)
+
+tidy:
+	$(TIDY) --quiet $(TIDYSRC) -- -std=c23 -Iinclude -Isrc -Itests
 
 clean:
 	rm -rf build

@@ -51,16 +51,15 @@ bmi_err bmi_init(bmi *b, const bmi_platform *p, const bmi_cfg *cfg, void *pool_m
     b->cfg = *cfg;
     b->state = BMI_IDLE;
 
-    uintptr_t a = ((uintptr_t)pool_mem + 7) & ~(uintptr_t)7;
+    uint8_t *data = (uint8_t *)pool_mem + ((8 - (uintptr_t)pool_mem % 8) % 8);  /* 8-aligned */
     size_t n = (size_t)cfg->pool_count + 1;
     size_t sl = slot_bytes(cfg);
-    uint8_t *data = (uint8_t *)a;
-    a = ROUND_UP(a + n * sl, 8);
-    b->bufs = (bmi_txbuf *)a;
-    a = ROUND_UP(a + n * sizeof(bmi_txbuf), 8);
-    b->free_stack = (uint16_t *)a;
-    a += (size_t)cfg->pool_count * sizeof(uint16_t);
-    b->in_hw = (uint8_t *)a;
+    size_t off = ROUND_UP(n * sl, 8);
+    b->bufs = (bmi_txbuf *)(data + off);
+    off = ROUND_UP(off + n * sizeof(bmi_txbuf), 8);
+    b->free_stack = (uint16_t *)(data + off);
+    off += (size_t)cfg->pool_count * sizeof(uint16_t);
+    b->in_hw = data + off;
     memset(b->in_hw, 0, n);
     b->slot_len = (uint16_t)sl;
     for (size_t i = 0; i < n; i++) {
@@ -107,10 +106,10 @@ int bmi_submit(bmi *b, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
     return k;
 }
 
-void bmi_tx_done(bmi *b, bmi_txbuf *t) {
-    if (!t || t->index > b->cfg.pool_count || &b->bufs[t->index] != t) return;  /* not ours */
-    if (!b->in_hw[t->index]) return;                                         /* double / bogus release */
-    b->in_hw[t->index] = 0;
+void bmi_tx_done(bmi *b, bmi_txbuf *buf) {
+    if (!buf || buf->index > b->cfg.pool_count || &b->bufs[buf->index] != buf) return;  /* not ours */
+    if (!b->in_hw[buf->index]) return;                                         /* double / bogus release */
+    b->in_hw[buf->index] = 0;
     b->in_hw_n--;
-    if (t->index < b->cfg.pool_count) b->free_stack[b->free_top++] = t->index;
+    if (buf->index < b->cfg.pool_count) b->free_stack[b->free_top++] = buf->index;
 }
