@@ -25,17 +25,36 @@ static uint64_t port_now_us(void *ctx) {
     return 0;   /* PORT: monotonic microsecond clock */
 }
 
+/* PORT: the WiFi driver's send call (example shape): sends n payloads, the HW adds the
+ * 802.11 header; returns how many it accepted (or < 0 on error). */
+int wifi_tx(void *payload[], uint32_t sizes[], int n);
+
 static int port_tx(void *ctx, bmi_txbuf *const bufs[], unsigned n, bool amsdu) {
     (void)ctx;
-    /* PORT: hand bufs[0..n-1] to the WiFi driver.
-     *  amsdu == false: each bufs[i]->data (len bufs[i]->len) is one MSDU starting at LLC/SNAP;
-     *                  the HW adds the 802.11 header.
+    /*  amsdu == false: each bufs[i]->data (len bufs[i]->len) is one MSDU starting at LLC/SNAP.
      *  amsdu == true:  bufs[0..n-1] are the A-MSDU subframes (DA/SA/len + LLC/SNAP + ... + pad)
-     *                  of ONE frame; the HW adds the 802.11 header.
-     * Return the number accepted. Later, when the driver releases bufs[i], call
-     * bmi_tx_done(&g_bmi, bufs[i]) (from the main loop). */
-    (void)bufs; (void)amsdu;
-    return (int)n;
+     *                  of ONE frame; tell the driver/HW to send them as one A-MSDU.
+     * PORT: if the CPU has a data cache, clean bufs[i]->data..+len before the HW reads it. */
+    void *p[BMI_MAX_BATCH];
+    uint32_t sz[BMI_MAX_BATCH];
+    for (unsigned i = 0; i < n; i++) { p[i] = bufs[i]->data; sz[i] = bufs[i]->len; }
+    (void)amsdu;                                  /* PORT: pass the A-MSDU choice to the driver */
+    int k = wifi_tx(p, sz, (int)n);
+    return k < 0 ? 0 : k;                         /* accepted, counted from the first; 0 = busy */
+}
+
+/* Maps a payload pointer the driver reports as sent back to its buffer. */
+static bmi_txbuf *txbuf_of(bmi *b, const void *data) {
+    for (unsigned i = 0; i <= b->cfg.pool_count; i++)    /* data slots + control slot */
+        if (b->bufs[i].data == data) return &b->bufs[i];
+    return 0;
+}
+
+/* PORT: call from the main loop (not an interrupt) for every payload the HW has finished
+ * sending. Unknown or repeated pointers are ignored. */
+void port_on_tx_done(void *payload) {
+    bmi_txbuf *t = txbuf_of(&g_bmi, payload);
+    if (t) bmi_tx_done(&g_bmi, t);
 }
 
 /* PORT: call from the main loop for every received 802.11 frame (decrypted, FCS removed),
@@ -64,8 +83,9 @@ int port_iperf_run(bool tx_mode) {
     if ((tx_mode ? bmi_tx_start(&g_bmi) : bmi_rx_start(&g_bmi)) != BMI_OK) return -1;
 
     for (;;) {
-        /* PORT: poll the driver: deliver RX frames via port_on_rx_frame(), and
-         * TX completions via bmi_tx_done(). */
+        /* PORT: poll the driver: deliver RX frames via port_on_rx_frame() and TX
+         * completions via port_on_tx_done(). Keep doing so after the test time is up:
+         * in TX mode the server report arrives as an RX frame. */
         if (tx_mode) bmi_tx_poll(&g_bmi);
         bmi_state s = bmi_get_state(&g_bmi);
         if (s == BMI_TX_DONE || s == BMI_RX_DONE) break;
