@@ -26,28 +26,40 @@ int bmi_80211_hdr_len(const uint8_t *f, size_t len, bool *amsdu) {
 
 #define BMI_80211_HDR_MAX 36   /* 24 + addr4 6 + QoS 2 + HTC 4 */
 
+/* The walker is inlined into each entry point, so with a compile-time buffer size
+ * (BMI_RX_BUF_SIZE) the divisions below become constants (a shift and a mask for 512). */
+#if defined(__GNUC__) || defined(__clang__)
+#define BMI_WALK_INLINE static inline __attribute__((always_inline))
+#else
+#define BMI_WALK_INLINE static inline
+#endif
+
+#ifdef BMI_RX_BUF_SIZE
+static_assert(BMI_RX_BUF_SIZE > 0, "BMI_RX_BUF_SIZE must be positive");
+#endif
+
 typedef struct { const uint8_t *const *bufs; size_t bs; } chain;
 
 /* n contiguous bytes at frame offset off (off + n <= frame length): in place when they sit in
  * one buffer, else gathered into scratch. */
-static const uint8_t *chain_view(const chain *c, size_t off, size_t n, uint8_t *scratch) {
-    size_t i = off / c->bs, o = off % c->bs;
-    if (o + n <= c->bs) return c->bufs[i] + o;
+BMI_WALK_INLINE const uint8_t *chain_view(chain c, size_t off, size_t n, uint8_t *scratch) {
+    size_t i = off / c.bs, o = off % c.bs;
+    if (o + n <= c.bs) return c.bufs[i] + o;
     for (uint8_t *d = scratch; n; i++, o = 0) {
-        size_t k = c->bs - o < n ? c->bs - o : n;
-        memcpy(d, c->bufs[i] + o, k);
+        size_t k = c.bs - o < n ? c.bs - o : n;
+        memcpy(d, c.bufs[i] + o, k);
         d += k; n -= k;
     }
     return scratch;
 }
 
-static void deliver(const chain *c, size_t off, size_t len, bmi_msdu_fn fn, void *u) {
+BMI_WALK_INLINE void deliver(chain c, size_t off, size_t len, bmi_msdu_fn fn, void *u) {
     uint8_t scratch[BMI_RX_PEEK];
     size_t a = len < BMI_RX_PEEK ? len : BMI_RX_PEEK;
     fn(u, (bmi_view){chain_view(c, off, a, scratch), a, len});
 }
 
-static int walk(const chain *c, size_t len, uint16_t skip, uint16_t trim, bmi_msdu_fn fn, void *u) {
+BMI_WALK_INLINE int walk(chain c, size_t len, uint16_t skip, uint16_t trim, bmi_msdu_fn fn, void *u) {
     uint8_t hs[BMI_80211_HDR_MAX], ss[BMI_SUBFRAME_HDR];
     size_t hn = len < BMI_80211_HDR_MAX ? len : BMI_80211_HDR_MAX;
     bool amsdu;
@@ -74,15 +86,20 @@ int bmi_80211_for_each_msdu(const uint8_t *f, size_t len, uint16_t skip, uint16_
                             bmi_msdu_fn fn, void *u) {
     if (!len) return 0;
     const uint8_t *one[1] = {f};
-    chain c = {one, len};
-    return walk(&c, len, skip, trim, fn, u);
+    return walk((chain){one, len}, len, skip, trim, fn, u);
 }
 
 int bmi_80211_for_each_msdu_chain(const uint8_t *const bufs[], unsigned nbufs, size_t bufsz,
                                   size_t len, uint16_t skip, uint16_t trim, bmi_msdu_fn fn, void *u) {
-    if (!bufsz || !len || (len + bufsz - 1) / bufsz > nbufs) return 0;
-    chain c = {bufs, bufsz};
-    return walk(&c, len, skip, trim, fn, u);
+#ifdef BMI_RX_BUF_SIZE
+    if (bufsz != BMI_RX_BUF_SIZE) return 0;
+    const size_t bs = BMI_RX_BUF_SIZE;      /* compile-time constant from here on */
+#else
+    const size_t bs = bufsz;
+    if (!bs) return 0;
+#endif
+    if (!len || (len + bs - 1) / bs > nbufs) return 0;
+    return walk((chain){bufs, bs}, len, skip, trim, fn, u);
 }
 
 static const uint8_t llc_snap_ipv4[BMI_LLC_LEN] = {0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x08, 0x00};

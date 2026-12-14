@@ -18,13 +18,20 @@ void bmi_cfg_defaults(bmi_cfg *c) {
     c->batch = 7;
     c->pool_count = 14;
     c->compact_pool = true;
+#ifdef BMI_RX_BUF_SIZE
+    c->rx_buf_size = BMI_RX_BUF_SIZE;
+#else
     c->rx_buf_size = 512;
+#endif
 }
 
 static bool cfg_valid(const bmi_cfg *c) {
     if (c->batch == 0 || c->batch > BMI_MAX_BATCH) return false;
     if (c->pool_count < c->batch || c->pool_count > 4096) return false;
     if (c->payload_len < BMI_CLIENT_HDR_LEN || c->payload_len > BMI_PAYLOAD_MAX) return false;
+#ifdef BMI_RX_BUF_SIZE
+    if (c->rx_buf_size != BMI_RX_BUF_SIZE) return false;   /* library built for one size */
+#endif
     return true;
 }
 

@@ -116,7 +116,11 @@ static void check_chain_matches(const uint8_t *f, size_t n, uint16_t skip, uint1
     memset(&ref, 0, sizeof ref);
     int nref = bmi_80211_for_each_msdu(f, n, skip, trim, collect, &ref);
     CHECK(nref > 0);
+#ifdef BMI_RX_BUF_SIZE
+    for (size_t bs = BMI_RX_BUF_SIZE; bs == BMI_RX_BUF_SIZE; bs++) {   /* the only size accepted */
+#else
     for (size_t bs = 1; bs <= 600; bs++) {
+#endif
         memset(&g, 0, sizeof g);
         int k = run_chain(f, n, bs, skip, trim, &g);
         if (k != nref) { CHECK_EQ(k, nref); fprintf(stderr, "  buffer size %zu\n", bs); return; }
@@ -137,6 +141,37 @@ static void test_chain_amsdu_matches_contiguous(void) {
     size_t n = mk_frame(f, 0x88, 0x02, true, body, o);
     check_chain_matches(f, n, 0, 0);
 }
+
+/* Fixed 512-byte buffers: growing the first subframe byte by byte moves every later
+ * header across the buffer boundaries. */
+static void test_chain_512_every_alignment(void) {
+    static uint8_t body[4000], f[4100]; static got_t ref, g;
+    const uint8_t *bufs[8];
+    for (size_t k = 0; k < 600; k++) {
+        size_t o = 0;
+        const size_t lens[] = {100 + k, 301, 999, 20, 600, 1, 513};
+        for (int i = 0; i < 7; i++) o += mk_sub(body + o, lens[i], i < 6);
+        size_t n = mk_frame(f, 0x88, 0x02, true, body, o);
+        memset(&ref, 0, sizeof ref); memset(&g, 0, sizeof g);
+        CHECK_EQ(bmi_80211_for_each_msdu(f, n, 0, 0, collect, &ref), 7);
+        unsigned nb = 0;
+        for (size_t c = 0; c < n; c += 512) bufs[nb++] = f + c;
+        CHECK_EQ(bmi_80211_for_each_msdu_chain(bufs, nb, 512, n, 0, 0, collect, &g), 7);
+        for (int i = 0; i < 7; i++)
+            if (g.len[i] != ref.len[i] || g.avail[i] != ref.avail[i] ||
+                memcmp(g.data[i], ref.data[i], ref.avail[i]) != 0) { CHECK(!"msdu differs"); return; }
+    }
+}
+
+#ifdef BMI_RX_BUF_SIZE
+/* Built for a fixed buffer size: any other size is refused instead of misparsed. */
+static void test_chain_other_size_refused(void) {
+    static uint8_t body[1600], f[1700]; static got_t g; memset(&g, 0, sizeof g);
+    size_t n = mk_frame(f, 0x88, 0x02, false, body, 200);
+    const uint8_t *bufs[2] = {f, f + 256};
+    CHECK_EQ(bmi_80211_for_each_msdu_chain(bufs, 2, 256, n, 0, 0, collect, &g), 0);
+}
+#endif
 
 static void test_chain_msdu_matches_contiguous(void) {
     static uint8_t body[1600], f[1700];
@@ -231,6 +266,9 @@ int main(void) {
     RUN(test_amsdu_three_subframes); RUN(test_amsdu_truncated_subframe); RUN(test_skip_and_trim);
     RUN(test_udp_filter_accepts); RUN(test_udp_filter_rejects); RUN(test_udp_filter_partial_view);
     RUN(test_chain_amsdu_matches_contiguous); RUN(test_chain_msdu_matches_contiguous);
-    RUN(test_msdu_view_capped); RUN(test_chain_too_short_ignored);
+    RUN(test_msdu_view_capped); RUN(test_chain_too_short_ignored); RUN(test_chain_512_every_alignment);
+#ifdef BMI_RX_BUF_SIZE
+    RUN(test_chain_other_size_refused);
+#endif
     TEST_MAIN_END("test_wifi80211");
 }

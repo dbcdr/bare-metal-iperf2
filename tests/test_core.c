@@ -78,6 +78,18 @@ static void test_compact_pool_stride(void) {
     CHECK(b.bufs[14].data >= b.bufs[13].data + 14 + 36 + 1470);
 }
 
+static void test_rx_buf_size(void) {
+    bmi_cfg c; bmi_cfg_defaults(&c);
+#ifdef BMI_RX_BUF_SIZE
+    CHECK_EQ(c.rx_buf_size, BMI_RX_BUF_SIZE);
+    c.rx_buf_size = BMI_RX_BUF_SIZE / 2; CHECK_EQ(init_with(&c), BMI_EINVAL);   /* must match the build */
+    c.rx_buf_size = BMI_RX_BUF_SIZE;     CHECK_EQ(init_with(&c), BMI_OK);
+#else
+    CHECK_EQ(c.rx_buf_size, 512);
+    c.rx_buf_size = 256; CHECK_EQ(init_with(&c), BMI_OK);
+#endif
+}
+
 static void test_rejects_null_hooks(void) {
     bmi_cfg c; bmi_cfg_defaults(&c);
     bmi_platform p = plat; p.tx = 0;
@@ -96,6 +108,6 @@ int main(void) {
     RUN(test_defaults); RUN(test_rejects_bad_batch); RUN(test_rejects_small_payload);
     RUN(test_rejects_big_payload); RUN(test_rejects_small_pool); RUN(test_rejects_null_hooks);
     RUN(test_state_idle_after_init);
-    RUN(test_compact_pool_size); RUN(test_compact_pool_stride);
+    RUN(test_compact_pool_size); RUN(test_compact_pool_stride); RUN(test_rx_buf_size);
     TEST_MAIN_END("test_core");
 }

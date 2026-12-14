@@ -26,6 +26,12 @@ make tidy       # clang-tidy (config in .clang-tidy); e.g. make tidy TIDY=clang-
 
 Also builds warning-free with clang (`make CC=clang-20 test`).
 
+If the RX buffer size is known when you build, compile the library with
+`-DBMI_RX_BUF_SIZE=<size>` (e.g. `make CFLAGS='-O2 -DBMI_RX_BUF_SIZE=512'`). The chain
+walker then uses it as a constant: no division per MSDU (a shift and a mask for a power of
+two). `bmi_cfg_defaults()` sets `rx_buf_size` to it and `bmi_init()` rejects any other value.
+Only the library needs the define. `make test` runs every test both ways.
+
 ## Platform contract
 
 You provide a `bmi_platform`:
@@ -75,7 +81,7 @@ Rules:
 | `compact_pool` | true | overlap TX buffers to save RAM (see below) |
 | `interval_ms`, `on_interval` | 0 | optional per-interval stats callback |
 | `rx_skip_after_hdr`, `rx_trim_tail` | 0 | leftover crypto header / MIC bytes |
-| `rx_buf_size` | 512 | buffer size for `bmi_rx_input_chain()` |
+| `rx_buf_size` | 512 | buffer size for `bmi_rx_input_chain()`; fixed when built with `BMI_RX_BUF_SIZE` |
 
 `bmi_pool_bytes(&cfg)` gives the size of the pool memory you pass to `bmi_init()`.
 

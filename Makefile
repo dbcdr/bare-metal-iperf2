@@ -2,13 +2,15 @@ CC      ?= cc
 CSTD    := $(shell echo 'int main(void){return 0;}' | $(CC) -std=c23 -x c - -o /dev/null 2>/dev/null && echo c23 || echo c2x)
 WARN    := -Wall -Wextra -Werror
 CFLAGS  ?= -O2
-CFLAGS  += -std=$(CSTD) $(WARN) -Iinclude
+override CFLAGS += -std=$(CSTD) $(WARN) -Iinclude
 SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -g
 
 SRCS    := $(wildcard src/*.c)
 OBJS    := $(patsubst src/%.c,build/obj/%.o,$(SRCS))
 TESTS   := $(patsubst tests/%.c,build/tests/%,$(wildcard tests/test_*.c))
 TESTSUP := $(filter-out tests/test_%.c,$(wildcard tests/*.c))
+# The same tests again, built with a compile-time RX buffer size.
+TESTS_FIXED := $(patsubst build/tests/%,build/tests/rxbuf512/%,$(TESTS))
 
 .PHONY: all test tap pcap template tidy clean
 
@@ -26,8 +28,13 @@ build/tests/%: tests/%.c $(SRCS) $(TESTSUP) $(wildcard src/*.h tests/*.h) includ
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(SAN) -Isrc -Itests $< $(SRCS) $(TESTSUP) -lm -o $@
 
-test: $(TESTS)
-	@set -e; for t in $(TESTS); do ./$$t; done; echo "ALL TESTS PASSED"
+build/tests/rxbuf512/%: tests/%.c $(SRCS) $(TESTSUP) $(wildcard src/*.h tests/*.h) include/bmiperf.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SAN) -DBMI_RX_BUF_SIZE=512 -Isrc -Itests $< $(SRCS) $(TESTSUP) -lm -o $@
+
+test: $(TESTS) $(TESTS_FIXED)
+	@set -e; for t in $(TESTS); do ./$$t; done; \
+	echo "-- with -DBMI_RX_BUF_SIZE=512"; for t in $(TESTS_FIXED); do ./$$t; done; echo "ALL TESTS PASSED"
 
 tap: build/bmi-tap
 
