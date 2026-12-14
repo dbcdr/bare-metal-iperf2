@@ -19,6 +19,8 @@ License: Apache-2.0 (see `LICENSE`).
 make            # build/libbmiperf.a  (C23; gcc 13 falls back to -std=c2x)
 make test       # host unit tests with ASan/UBSan
 make template   # compile-check of port/template/port.c
+make pcap       # build/bmi-pcap: writes TX frames (with an emulated 802.11 header) to a pcap
+                #   build/bmi-pcap [--amsdu] [--frames N] [--len BYTES] [--batch N] out.pcap
 make tidy       # clang-tidy (config in .clang-tidy); e.g. make tidy TIDY=clang-tidy-20
 ```
 
